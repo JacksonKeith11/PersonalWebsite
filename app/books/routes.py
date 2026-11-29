@@ -138,6 +138,8 @@ def _audio_status(book: dict) -> dict:
         "working": working,
         "requested": store.narration_requested(book["id"]),
         "from": first,
+        "voice": (voice := store.voice(book["id"])),
+        "voice_name": next(v["name"] for v in store.VOICES if v["id"] == voice),
         # Chapters still to narrate, from the start chapter to the end.
         "left": sum(n not in done for n in range(first, len(book["chapters"]))),
     }
@@ -172,6 +174,25 @@ def library_data(user: str = Depends(require_user)):
             "audio": _audio_status(book),
         })
     return JSONResponse(books, headers=auth.PRIVATE_HEADERS)
+
+
+@api.get("/voices")
+def voices(user: str = Depends(require_user)):
+    """The narrators to choose from, each with a sample once the worker has made it."""
+    return JSONResponse({
+        "default": store.DEFAULT_VOICE,
+        "voices": [
+            {**v, "sample": f"/books/api/voices/{v['id']}.mp3?k={store.SAMPLE_KEY}" if store.sample_path(v["id"]).exists() else None}
+            for v in store.VOICES
+        ],
+    }, headers=auth.PRIVATE_HEADERS)
+
+
+@api.get("/voices/{voice}.mp3")
+def voice_sample(voice: str, user: str = Depends(require_user)):
+    if voice not in store.VOICE_IDS or not store.sample_path(voice).exists():
+        raise HTTPException(404, "No sample yet")
+    return FileResponse(store.sample_path(voice), media_type="audio/mpeg", headers=IMMUTABLE)
 
 
 @api.post("/upload")
@@ -346,12 +367,28 @@ async def listen(book_id: str, request: Request, user: str = Depends(require_use
     return {"ok": True}
 
 
+def _change_voice(folder: Path, book_id: str, voice: str) -> None:
+    """Switch narrators, throwing away the audio in the old voice so the book isn't read by two.
+    The folder stays: the worker may be writing into it, and stops when it sees the new voice."""
+    if voice not in store.VOICE_IDS:
+        raise HTTPException(400, "No such narrator")
+    if voice == store.voice(book_id):
+        return
+    store.set_voice(book_id, voice)
+    for path in (folder / "audio").glob("*"):
+        if path.is_file():
+            path.unlink(missing_ok=True)
+
+
 @api.post("/{book_id}/narrate")
 async def narrate(book_id: str, request: Request, user: str = Depends(require_user)):
     """Start or stop making the audiobook; stopping keeps what's been narrated. With `from`, the
-    audiobook starts at that chapter and runs to the end; without it, it keeps its start."""
+    audiobook starts at that chapter and runs to the end; without it, it keeps its start. With
+    `voice`, it's read by that narrator, and anything narrated in another voice is thrown away."""
     book, folder = _book(book_id, user)
     body = await request.json()
+    if "voice" in body:
+        _change_voice(folder, book_id, str(body["voice"]))
     if "from" in body:
         store.set_narrate_from(book_id, min(max(0, int(body["from"])), len(book["chapters"]) - 1))
     if body.get("on", True):

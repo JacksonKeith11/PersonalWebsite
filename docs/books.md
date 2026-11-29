@@ -27,13 +27,22 @@ Read this before changing `app/books/` or `app/static/books/`.
 - **Updating a book:** importing a story already in that reader's library updates the book in place
   ("Check for new chapters" in the ⋯ menu). Chapters it already has are copied from its EPUB.
   `rev` in `book.json` counts updates and versions every chapter, image and audio URL (`?v=<rev>`).
-- **`worker.py`** runs in the `tts` container and narrates with Kokoro (voice `am_michael`). It only
+- **`worker.py`** runs in the `tts` container and narrates with Kokoro, in each book's chosen
+  narrator (`store.voice`, default `am_michael`). It only
   narrates books with a `narrate` file (made by "Make audiobook", or by pressing listen). The order
   is: the chapter someone pressed listen on (`priority.json`), the rest of that book, then other
   requested books newest first. "Make audiobook from this chapter to the end" in the reader's menu
   writes `narrate_from`, and the worker skips chapters before it (unless listen is pressed on one).
   It outlasts stopping, so resuming carries on from there; the audio status reports it as `from`,
   with `left` chapters still to do, and the menus treat `left == 0` as finished.
+- **Narrators:** `store.VOICES` lists the voices on offer. "Make audiobook…" (library ⋯ menu or
+  the reader's menu) opens the picker (`voices.js`, shared by both pages), with a sample of each to
+  play; "Narrator: X · change…" switches later. The worker records the samples at startup
+  (`data/books/voices/<voice>-<key>.mp3`, `key` hashing `SAMPLE_TEXT`, so changing the text
+  re-records them); until then a row says "Sample soon". Pressing listen on a book with no
+  audiobook uses the book's narrator (the default unless one was chosen) without asking, since the
+  picker would break iOS's play-from-a-tap rule. The picker preselects the last voice chosen on
+  that device (`localStorage` `books-voice`).
 - **`pages.py`** renders the HTML shells (login, library, receive, reader) with `ASSET_VERSION` on
   every asset. The behavior is in `app/static/books/library.js` and `reader.js`.
 - **Offline reading:** `sw.js` is a service worker served at `/books/sw.js` (not `/static`) so its
@@ -81,6 +90,11 @@ Read this before changing `app/books/` or `app/static/books/`.
   Range support because Safari won't play audio without it. MP3s are constant bitrate (48 kbps
   mono), so byte length maps to time and chapters can simply be concatenated for download. "Separate chapters (ZIP)" instead streams a
   stored (uncompressed) zip of one MP3 per chapter, `NN Title.mp3`, from `download-chapters.zip`.
+- **Switching narrator throws the audio away.** A book is never read by two voices: `/narrate`
+  with a new `voice` writes the `voice` file, then deletes every file in `audio/` (leaving the
+  folder, which the worker may be writing into). The worker checks the voice with every sentence
+  run, drops its partial and stops when it changes, and won't resume a `.partial.json` recorded in
+  another voice. Audio URLs carry `&voice=` beside `?v=<rev>`, since they're cached for a week.
 - **Updates keep narration selectively.** `epub.update` keeps the audio of every section whose text
   didn't change and drops the rest. The worker notices a new `rev` and abandons narration started on
   old text.

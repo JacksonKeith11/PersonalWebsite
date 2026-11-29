@@ -175,20 +175,42 @@
         load();
       });
     }
-    // Narration only runs when asked for (here, or by pressing listen in the reader).
+    // Narration only runs when asked for (here, or by pressing listen in the reader). A new
+    // audiobook starts by choosing its narrator, and switching narrator later narrates it again.
+    const started = b.audio.percent > 0 || b.audio.requested;
+    const postNarrate = (body) => fetch(`/books/api/${b.id}/narrate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const chooseVoice = async () => {
+      menu.open = false;
+      let voice;
+      try {
+        voice = await VoicePicker.pick({ title: b.title, current: b.audio.voice, hasAudio: b.audio.percent > 0 });
+      } catch (err) {
+        notice(err.message, true);
+        return;
+      }
+      if (!voice || (started && voice === b.audio.voice)) return;
+      await postNarrate({ on: true, voice });
+      load();
+    };
     let narrate = null;
     if (!audioDone(b.audio)) {
       narrate = el("button", {
-        textContent: b.audio.requested ? "Stop making audiobook" : b.audio.percent ? "Resume making audiobook" : "Make audiobook",
+        textContent: b.audio.requested ? "Stop making audiobook" : b.audio.percent ? "Resume making audiobook" : "Make audiobook…",
       });
       narrate.addEventListener("click", async () => {
-        await fetch(`/books/api/${b.id}/narrate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ on: !b.audio.requested }),
-        });
+        if (!started) return chooseVoice();
+        await postNarrate({ on: !b.audio.requested });
         load();
       });
+    }
+    let narrator = null;
+    if (started) {
+      narrator = el("button", { textContent: `Narrator: ${b.audio.voice_name} · change…` });
+      narrator.addEventListener("click", chooseVoice);
     }
     // Imported stories can pick up chapters posted since. Royal Road and SpaceBattles turn this
     // server away, so for those the reader opens the story and uses the bookmarklet there.
@@ -231,6 +253,7 @@
         offline && el("li", {}, offline),
         update && el("li", {}, update),
         narrate && el("li", {}, narrate),
+        narrator && el("li", {}, narrator),
         el("li", {}, del),
       ),
     );

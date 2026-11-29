@@ -1,12 +1,12 @@
 import json
 from html import escape
 
-ASSET_VERSION = 29
+ASSET_VERSION = 30
 STYLE = "/static/style.css?v=10"
 # What the pages load from this site, kept by the service worker (sw.js) so they open offline.
 SHELL = [
     STYLE,
-    *(f"/static/books/{name}?v={ASSET_VERSION}" for name in ("library.css", "library.js", "reader.css", "reader.js")),
+    *(f"/static/books/{name}?v={ASSET_VERSION}" for name in ("library.css", "library.js", "reader.css", "reader.js", "voices.css", "voices.js")),
     *(f"/static/books/fonts/charter_{style}.woff2" for style in ("regular", "italic", "bold", "bold_italic")),
     "/static/books/manifest.json",
     "/static/books/icon-180.png",
@@ -85,6 +85,7 @@ def library(user: str) -> str:
   {FONTS}
   <link rel="stylesheet" href="{STYLE}">
   <link rel="stylesheet" href="/static/books/library.css?v={ASSET_VERSION}">
+  <link rel="stylesheet" href="/static/books/voices.css?v={ASSET_VERSION}">
 </head>
 <body>
   <main class="paper library">
@@ -111,6 +112,7 @@ def library(user: str) -> str:
     <div id="books" class="books"></div>
     <p id="empty" class="empty" hidden>No books yet. Add an EPUB or a story link to get started.</p>
   </main>
+  <script src="/static/books/voices.js?v={ASSET_VERSION}"></script>
   <script src="/static/books/library.js?v={ASSET_VERSION}"></script>
 </body>
 </html>
@@ -154,6 +156,7 @@ def reader(book: dict, theme: str = "original") -> str:
   <meta name="theme-color" content="{THEME_BG[theme]}">
   <title>{escape(book["title"])}</title>
   <link rel="stylesheet" href="/static/books/reader.css?v={ASSET_VERSION}">
+  <link rel="stylesheet" href="/static/books/voices.css?v={ASSET_VERSION}">
 </head>
 <body data-book="{escape(book["id"])}">
   <div id="stage">
@@ -231,6 +234,7 @@ def reader(book: dict, theme: str = "original") -> str:
       <a class="menu-item" id="dl-chapter-mp3" href="#" download>Download this chapter's audio</a>
       <button class="menu-item" id="narrate" type="button" hidden></button>
       <button class="menu-item" id="narrate-from" type="button" hidden>Make audiobook from this chapter to the end</button>
+      <button class="menu-item" id="narrator" type="button" hidden></button>
       <p id="audio-summary" class="muted"></p>
       <a class="menu-item" href="/books">Back to library</a>
     </div>
@@ -249,6 +253,7 @@ def reader(book: dict, theme: str = "original") -> str:
   <audio id="audio" preload="auto"></audio>
 
   <script>window.BOOK = {json.dumps({"id": book["id"], "title": book["title"]}).replace("</", "<\\/")};</script>
+  <script src="/static/books/voices.js?v={ASSET_VERSION}"></script>
   <script src="/static/books/reader.js?v={ASSET_VERSION}"></script>
 </body>
 </html>

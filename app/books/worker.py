@@ -3,7 +3,8 @@
 Runs in its own container (see Dockerfile.tts). Only books someone asked to narrate (Make
 audiobook, or pressing listen) are done, from their start chapter (`narrate_from`) to the end.
 Order of work: the chapter someone pressed listen on and the rest of that book, then the newest
-request first.
+request first. Each book is read in the narrator chosen for it (`voice`); before any of that, the
+worker records a short sample of every narrator for the picker.
 """
 
 import logging
@@ -18,7 +19,6 @@ from kokoro_onnx import Kokoro
 
 from . import store
 
-VOICE = os.environ.get("TTS_VOICE", "am_michael")
 MODEL_DIR = Path(os.environ.get("KOKORO_DIR", "/models"))
 RATE = 24000
 PAUSE = np.zeros(int(RATE * 0.4), dtype=np.float32)  # between paragraphs
@@ -83,12 +83,37 @@ def _encoder() -> lameenc.Encoder:
     return enc
 
 
+def make_samples(kokoro: Kokoro) -> None:
+    """A few seconds of each narrator reading the same lines, for choosing one. Made once; a change
+    to the sample text gives the files new names."""
+    store.SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    for v in store.VOICES:
+        path = store.sample_path(v["id"])
+        if path.exists():
+            continue
+        try:
+            audio = kokoro.create(store.SAMPLE_TEXT, voice=v["id"], speed=1.0, lang=store.voice_lang(v["id"]))[0]
+        except Exception:
+            log.exception("Couldn't make a sample of %s", v["id"])
+            continue
+        enc = _encoder()
+        data = enc.encode((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()) + enc.flush()
+        tmp = path.with_name(f".{path.name}.tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+        log.info("Made a sample of %s", v["id"])
+    for old in store.SAMPLES_DIR.glob("*.mp3"):
+        if not old.name.endswith(f"-{store.SAMPLE_KEY}.mp3"):
+            old.unlink(missing_ok=True)
+
+
 def generate(kokoro: Kokoro, book: dict, n: int) -> None:
     folder = store.BOOKS_DIR / book["id"]
     texts = store.read_json(folder / "chapters" / f"{n}.json", [])
     timing = folder / "audio" / f"{n}.json"
+    voice = store.voice(book["id"])
     if not texts:
-        store.write_json(timing, {"starts": [], "duration": 0})
+        store.write_json(timing, {"starts": [], "duration": 0, "voice": voice})
         return
 
     # The MP3 grows paragraph by paragraph, and the .partial.json beside it records what's been
@@ -96,6 +121,8 @@ def generate(kokoro: Kokoro, book: dict, n: int) -> None:
     mp3 = folder / "audio" / f"{n}.mp3"
     tmp, partial = store.partial_paths(folder, n)
     state = store.read_json(partial) if tmp.exists() else None
+    if state and state.get("voice", store.DEFAULT_VOICE) != voice:
+        state = None  # begun in another narrator's voice: start again
     if state:
         with tmp.open("r+b") as f:
             f.truncate(state["bytes"])  # drop anything written after the last checkpoint
@@ -111,6 +138,7 @@ def generate(kokoro: Kokoro, book: dict, n: int) -> None:
     def checkpoint() -> None:
         store.write_json(partial, {
             "starts": starts, "duration": round(written / BYTES_PER_SECOND, 3), "bytes": written, "segments": len(texts),
+            "voice": voice,
         })
 
     def updated() -> bool:
@@ -125,12 +153,20 @@ def generate(kokoro: Kokoro, book: dict, n: int) -> None:
         partial.unlink(missing_ok=True)
         return True
 
+    def revoiced() -> bool:
+        """Another narrator was chosen, so what's narrated in this one is thrown away."""
+        if store.voice(book["id"]) == voice:
+            return False
+        tmp.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+        return True
+
     with tmp.open("ab") as out:
         def check() -> None:
             """Stop for a deleted or updated book, or pause (keeping what's written) when narration
             was turned off or someone is waiting on another chapter."""
             nonlocal written
-            if not folder.exists() or rewritten():
+            if not folder.exists() or rewritten() or revoiced():
                 raise Preempted
             if updated() or not store.narration_requested(book["id"]) or _wanted_elsewhere(book["id"], n):
                 tail = enc.flush()
@@ -153,7 +189,7 @@ def generate(kokoro: Kokoro, book: dict, n: int) -> None:
             try:
                 for piece in _pieces(texts[i]):
                     check()
-                    parts.append(kokoro.create(piece, voice=VOICE, speed=1.0, lang="en-us")[0])
+                    parts.append(kokoro.create(piece, voice=voice, speed=1.0, lang=store.voice_lang(voice))[0])
                 audio = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
             except Preempted:
                 raise
@@ -169,11 +205,15 @@ def generate(kokoro: Kokoro, book: dict, n: int) -> None:
             samples += len(chunk)
             checkpoint()
         out.write(enc.flush())
-    if rewritten():
+    if rewritten() or revoiced():
         raise Preempted
     os.replace(tmp, mp3)
-    store.write_json(timing, {"starts": starts, "duration": round(mp3.stat().st_size / BYTES_PER_SECOND, 3)})
+    store.write_json(timing, {"starts": starts, "duration": round(mp3.stat().st_size / BYTES_PER_SECOND, 3), "voice": voice})
     partial.unlink(missing_ok=True)
+    if store.voice(book["id"]) != voice:  # changed in the moment it took to finish
+        timing.unlink(missing_ok=True)
+        mp3.unlink(missing_ok=True)
+        raise Preempted
 
 
 def main() -> None:
@@ -181,7 +221,8 @@ def main() -> None:
     logging.getLogger("phonemizer").setLevel(logging.ERROR)  # warns on nearly every paragraph
     os.nice(10)  # keep the website responsive while narrating
     kokoro = Kokoro(str(MODEL_DIR / "kokoro-v1.0.onnx"), str(MODEL_DIR / "voices-v1.0.bin"))
-    log.info("Ready; narrating with %s", VOICE)
+    make_samples(kokoro)
+    log.info("Ready; default narrator %s", store.DEFAULT_VOICE)
     while True:
         job = next_job()
         if not job:

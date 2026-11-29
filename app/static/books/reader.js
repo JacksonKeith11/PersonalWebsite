@@ -38,6 +38,9 @@
   const cache = new Map();
   // Chapters and audio are cached for a week per book revision; an update bumps it.
   const rev = () => `v=${book.rev || 0}`;
+  // Audio also changes with the narrator, so its URLs name the voice too.
+  let voice = "";
+  const audioRev = () => `${rev()}&voice=${voice}`;
 
   async function getJSON(url, options) {
     const r = await fetch(url, options);
@@ -628,6 +631,7 @@
   async function refreshAudioStatus() {
     const status = await getJSON(api("/audio-status"));
     audioReady = new Set(status.ready);
+    voice = status.voice;
     workingChapter = status.working ? status.working.chapter : -1;
     return status;
   }
@@ -649,8 +653,25 @@
     const b = $("#narrate");
     // An audiobook started partway through is finished once its last chapter is.
     b.hidden = s.ready.length === s.total || (s.from > 0 && s.left === 0);
-    b.textContent = s.requested ? "Stop making audiobook" : s.percent ? "Resume making audiobook" : "Make audiobook";
+    b.textContent = s.requested ? "Stop making audiobook" : s.percent ? "Resume making audiobook" : "Make audiobook…";
     b.dataset.on = s.requested ? "1" : "";
+    const n = $("#narrator");
+    n.hidden = !started(s);
+    n.textContent = `Narrator: ${s.voice_name} · change…`;
+  }
+
+  // Nothing narrated or asked for yet, so the audiobook begins by choosing its narrator.
+  const started = (s) => s.percent > 0 || s.requested;
+
+  // Resolves to the narrator chosen, or null if the picker was cancelled.
+  async function chooseVoice() {
+    const s = lastStatus;
+    try {
+      return await VoicePicker.pick({ title: book.title, current: s && s.voice, hasAudio: !!s && s.percent > 0 });
+    } catch (err) {
+      $("#audio-summary").textContent = err.message;
+      return null;
+    }
   }
 
   // Start (or restart) the audiobook at the chapter being read; it runs from there to the end.
@@ -666,8 +687,30 @@
     refreshAudioSummary();
   }
 
-  $("#narrate").addEventListener("click", () => narrate({ on: !$("#narrate").dataset.on }));
-  $("#narrate-from").addEventListener("click", () => narrate({ on: true, from: chapter }));
+  $("#narrate").addEventListener("click", async () => {
+    if (lastStatus && !started(lastStatus)) {
+      const v = await chooseVoice();
+      if (v) narrate({ on: true, voice: v });
+      return;
+    }
+    narrate({ on: !$("#narrate").dataset.on });
+  });
+  $("#narrate-from").addEventListener("click", async () => {
+    const from = chapter;
+    if (lastStatus && !started(lastStatus)) {
+      const v = await chooseVoice();
+      if (v) narrate({ on: true, from, voice: v });
+      return;
+    }
+    narrate({ on: true, from });
+  });
+  $("#narrator").addEventListener("click", async () => {
+    const v = await chooseVoice();
+    if (!v || v === lastStatus.voice) return;
+    // The old narration is gone; anything playing from it stops.
+    if (listening) stopListening();
+    narrate({ on: true, voice: v });
+  });
 
   async function refreshAudioSummary() {
     let s;
@@ -688,6 +731,7 @@
       const start = `from “${book.chapters[s.from].title}” to the end`;
       text = s.left === 0 ? `Audiobook narrated ${start}.` : `${text} The audiobook runs ${start}.`;
     }
+    if (started(s)) text += ` Narrated by ${s.voice_name}.`;
     $("#audio-summary").textContent = text;
     lastStatus = s;
     narrateButton(s);
@@ -804,7 +848,7 @@
     setStatus("Loading audio…");
     let t = null;
     try {
-      t = await getJSON(api(`/audio/${n}.json?${rev()}`));
+      t = await getJSON(api(`/audio/${n}.json?${audioRev()}`));
     } catch (e) {
       if (audioChapter !== n || !listening) return;
       if (e.status !== 404) {
@@ -824,7 +868,7 @@
     timing = t;
     unlocking = false;
     audio.loop = false;
-    audio.src = api(`/audio/${n}.mp3?${rev()}`) + (t.complete === false ? `&bytes=${t.bytes}` : "");
+    audio.src = api(`/audio/${n}.mp3?${audioRev()}`) + (t.complete === false ? `&bytes=${t.bytes}` : "");
     audio.defaultPlaybackRate = settings.speed;
     audio.playbackRate = settings.speed;
     // Start straight away when playing from the top (the usual case: the next chapter), rather
@@ -867,7 +911,7 @@
   async function continuePartial(n, at) {
     let t = null;
     try {
-      t = await getJSON(api(`/audio/${n}.json?${rev()}`));
+      t = await getJSON(api(`/audio/${n}.json?${audioRev()}`));
     } catch {}
     if (audioChapter !== n || !listening) return;
     if (t && (t.complete !== false || t.duration > at + 1)) return load(n, t, at);
@@ -1012,6 +1056,7 @@
     });
     totalChars = Math.max(1, sum);
     audioReady = new Set(book.audio.ready);
+    voice = book.audio.voice;
     // A place saved on this device that the server may not have heard about (read offline)
     // wins, unless the server's is newer (read further on another device since).
     const here = localPlace();

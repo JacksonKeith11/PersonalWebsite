@@ -75,6 +75,11 @@ Dockerfiles, `docker-compose.yml`, or anything about how the site is served.
 - **The nav bar exists in six places:** `index.html`, `resume.html`, `projects.html`,
   `recipes.html`, `games.html`, and the `NAV` string in `app/books/pages.py`. Each copy marks its
   own page with `aria-current="page"`. Add or rename links in all of them.
+- **The favicon** is `app/static/favicon.svg` (a cream serif "JK" on accent brown, letters as
+  outlines so it doesn't need the font), `favicon.ico` (16/32/48, also served at `/favicon.ico` by
+  `main.py` for pages without a link) and `apple-touch-icon.png` (180px, square corners: iOS rounds
+  them). Every page links all three right after its viewport tag, including the games, `HEAD` in
+  `app/books/pages.py` and both serials pages; a new page copies those three lines.
 - **Cloudflare caches `/static`.** After changing `style.css`, run `python3 tools/bump-version.py
   app/static/style.css`: it bumps every link to it (the public pages, Song Guesser's `index.html`,
   `STYLE` in `app/books/pages.py`) and `ASSET_VERSION`, since the books service worker caches `STYLE`.

@@ -48,6 +48,12 @@ def index():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    # Browsers ask for /favicon.ico on every page, including ones without an icon link.
+    return FileResponse(STATIC_DIR / "favicon.ico", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/resume", include_in_schema=False)
 def resume():
     return FileResponse(STATIC_DIR / "resume.html")

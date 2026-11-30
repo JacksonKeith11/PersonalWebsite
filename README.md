@@ -11,6 +11,7 @@ Cloudflare Tunnel.
 | `/games` | Games list; `/games/roguelike-tactics` is Roguelike Tactics, a Phaser tactics roguelike (the old `/games/threefold-path` redirects); `/games/song-guesser` is Song Guesser, a name-that-tune game played on synthesized arrangements; `/games/frag-arena` is Frag Arena, a multiplayer Quake-style shooter (WebSocket at `/games/frag-arena/ws`); `/games/board-brawl` is Board Brawl, a Mario Party-style board game for 2-4 friends with rooms by code (WebSocket at `/games/board-brawl/ws`); `/games/saltbound` is Saltbound, a co-op strategy RPG for 1-3 players (WebSocket at `/games/saltbound/ws`); `/games/kingfall` is Kingfall, a co-op boss rush for 1-4 players (WebSocket at `/games/kingfall/ws`); `/games/sketch-relay` is Sketch Relay, a drawing-and-guessing party game for 3-8 friends (WebSocket at `/games/sketch-relay/ws`); `/games/scramble` is Scramble, an obstacle-course race for 1-8 players (WebSocket at `/games/scramble/ws`); `/games/holdfast` is Holdfast, co-op tower defence for 1-4 players (WebSocket at `/games/holdfast/ws`); `/games/overlords` is Overlords, an auto-battler for 2-4 players (WebSocket at `/games/overlords/ws`) | Public |
 | `/<SERIALS_PATH>` | New chapters of followed web serials, from notification emails (Royal Road, AO3, fiction.live) and forum threadmarks (SpaceBattles, Sufficient Velocity, Questionable Questing) | Unlisted, password |
 | `/books` | EPUB library and reader with a story importer and Kokoro audiobook narration | Per-username |
+| `/netrelay/ws` | WebSocket packet relay for Darkbloodsouls Ring's online co-op (a Godot game in its own repo): rooms by code, no page | Public |
 | `/healthz` | Health check for the deploy job | Public |
 
 ## Layout
@@ -23,6 +24,7 @@ Cloudflare Tunnel.
 - `app/relay/`: Sketch Relay's server: rooms, passing the pages round, the stock prompts
 - `app/scramble/`: Scramble's server: the course generator, rooms, bots and scoring
 - `app/holdfast/`: Holdfast's server: the towers, enemies, waves and maps as data, and the fight
+- `app/gamerelay/`: the packet relay for Darkbloodsouls Ring's online co-op (see `docs/gamerelay.md`)
 - `app/overlords/`: Overlords' server: units, traits, items, commanders and augments as data, the fight simulation, rooms, bots, and records in `data/overlords.db`
 - `app/static/`: public pages, styles and assets, including the games (`games/threefold/`, `games/song-guesser/`, `games/arena/`, `games/brawl/`, `games/saltbound/`, `games/kingfall/`, `games/relay/`, `games/scramble/`, `games/holdfast/`, `games/overlords/`)
 - `app/serials/`: the serial updates page and its sync sources

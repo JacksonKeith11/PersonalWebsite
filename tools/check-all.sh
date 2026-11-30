@@ -41,6 +41,7 @@ run "Holdfast: the room's rules"     python3 tools/holdfast-check.py
 run "Holdfast: a game on each map"   python3 tools/holdfast-sim.py --fast
 run "Holdfast: in two browsers"      node tools/holdfast-smoke.js --serve
 run "Overlords: rules, fights, bots" python3 tools/overlords-check.py
+run "Game relay: rooms and routing"  python3 tools/gamerelay-check.py
 run "Overlords: in two browsers"     node tools/overlords-smoke.js --serve
 run "Overlords: on a phone"         node tools/overlords-phone.js --serve
 exit $fail

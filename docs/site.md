@@ -17,7 +17,8 @@ Dockerfiles, `docker-compose.yml`, or anything about how the site is served.
 - `app/arena/routes.py` adds Frag Arena's page and WebSocket (`docs/arena.md`),
   `app/brawl/routes.py` Board Brawl's (`docs/brawl.md`) and `app/saltbound/routes.py` Saltbound's
   (`docs/saltbound.md`), and `app/kingfall/routes.py` Kingfall's (`docs/kingfall.md`) `app/relay/routes.py` Sketch Relay's (`docs/relay.md`), `app/scramble/routes.py` Scramble's (`docs/scramble.md`), `app/holdfast/routes.py` Holdfast's (`docs/holdfast.md`) and `app/overlords/routes.py` Overlords' (`docs/overlords.md`). Their games live in the web process's memory, so uvicorn must keep running
-  a single worker.
+  a single worker. `app/gamerelay/routes.py` adds `/netrelay/ws`, the packet relay for Darkbloodsouls Ring
+  (a Godot game; `docs/gamerelay.md`), whose rooms live in memory the same way.
 - `app/rooms.py` is what the eight multiplayer games share on the server: the WebSocket loop
   (`serve(ws, enter)`: a first `hello`, then each message to `room.handle`, `room.leave` on close),
   sending to one connection through its own queue (`push`, hanging up a connection too far behind),

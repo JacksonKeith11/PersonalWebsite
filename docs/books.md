@@ -14,7 +14,11 @@ Read this before changing `app/books/` or `app/static/books/`.
 - **`epub.py`** parses uploads into reader markup. The chapter HTML is rebuilt from a whitelist of
   tags, so nothing from the EPUB's own HTML (scripts, styles, attributes) reaches the page. Only
   size and float are carried over from its CSS. Every spoken block gets `data-s="<segment>"`, with
-  the matching text in `chapters/<n>.json`.
+  the matching text in `chapters/<n>.json`. Line breaks split a block (`_Chapter._emit`), since forum
+  posts (SpaceBattles, SV, QQ) and some EPUBs have no paragraphs, only `<br>`s; without this a whole
+  chapter was one segment, narrated and highlighted as one. A blank line starts a new paragraph; a
+  single break starts a block with no gap above it (`.joined` on the one before), unless the line
+  doesn't end a sentence (a hard-wrapped line, a poem), when the `<br>` stays inside the block.
 - **`importer.py`** builds an EPUB from a Royal Road fiction or a SpaceBattles, SV or QQ thread
   (threadmarks via reader mode), then saves it like an upload. One import runs at a time, on a
   background thread, with requests a second apart. Jobs live in memory, so a restart drops

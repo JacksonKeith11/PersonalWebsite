@@ -122,6 +122,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   widows: 2;
 }
 #flow blockquote { margin-left: 1.2em; margin-right: 1.2em; }
+/* A block that ended in a single line break in the book (see epub._Chapter._emit). */
+#flow .joined { margin-bottom: 0; }
 #flow pre { white-space: pre-wrap; font-size: 0.85em; text-align: left; }
 #flow h1, #flow h2, #flow h3, #flow h4, #flow h5, #flow h6 {
   margin: 0.4em 0 0.9em;

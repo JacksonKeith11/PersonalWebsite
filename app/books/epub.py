@@ -30,7 +30,7 @@ from . import store
 log = logging.getLogger(__name__)
 # Bumped when reading EPUBs changes how chapters come out; books stored by an older version are
 # rebuilt from their EPUB at startup (see refresh_all).
-FORMAT = 2
+FORMAT = 3
 
 BLOCK = {
     "address", "article", "aside", "blockquote", "body", "center", "dd", "div", "dl", "dt", "figcaption",
@@ -326,6 +326,18 @@ class _Styles:
         return floated, style
 
 
+# How a line that ends a sentence ends: the sentence's mark, then maybe closing quotes or brackets.
+SENTENCE_END = re.compile(r"""[.!?…:;*~—–-][\s"'”’»)\]*_]*$""")
+
+
+def _has_content(nodes: list) -> bool:
+    return any(not isinstance(n, NavigableString) or (str(n).strip() and not isinstance(n, NOT_TEXT)) for n in nodes)
+
+
+def _text_of(nodes: list) -> str:
+    return "".join(n.get_text() if isinstance(n, Tag) else str(n) for n in nodes if not isinstance(n, NOT_TEXT)).strip()
+
+
 class _Chapter:
     def __init__(self, path: str, res_url, styles: _Styles | None = None):
         self.path = path
@@ -363,6 +375,36 @@ class _Chapter:
                 self.pending.append(value)
 
     def _emit(self, tag: str, nodes: list) -> None:
+        """A block of text. Line breaks split it into separately spoken blocks, since forum posts
+        and some EPUBs have no paragraphs, only <br>s: a blank line starts a new paragraph, and a
+        single break a block that sits flush under the last one (class "joined" on that one)."""
+        if tag not in ("p", "blockquote"):
+            self._emit_one(tag, nodes)
+            return
+        pieces: list[tuple[list, int]] = []  # (nodes, how many <br>s follow)
+        cur: list = []
+        for node in nodes:
+            if isinstance(node, Tag) and node.name == "br":
+                if _has_content(cur):
+                    pieces.append((cur, 1))
+                elif pieces:
+                    pieces[-1] = (pieces[-1][0], pieces[-1][1] + 1)
+                cur = []
+                continue
+            cur.append(node)
+        if _has_content(cur) or not pieces:
+            pieces.append((cur, 0))
+        merged: list[tuple[list, int]] = []
+        for piece, breaks in pieces:
+            if merged and merged[-1][1] == 1 and not SENTENCE_END.search(_text_of(merged[-1][0])):
+                # A break mid-sentence (a hard-wrapped line, a poem): keep it in the one block.
+                merged[-1] = (merged[-1][0] + [Tag(name="br")] + piece, breaks)
+            else:
+                merged.append((piece, breaks))
+        for k, (piece, breaks) in enumerate(merged):
+            self._emit_one(tag, piece, joined=breaks == 1 and k < len(merged) - 1)
+
+    def _emit_one(self, tag: str, nodes: list, joined: bool = False) -> None:
         parts = [self._inline(n) for n in nodes]
         html = "".join(p[0] for p in parts).strip()
         text = " ".join("".join(p[1] for p in parts).split())
@@ -372,7 +414,8 @@ class _Chapter:
             for anchor in self.pending:
                 self.anchors.setdefault(anchor, index)
             self.pending = []
-            self.blocks.append((index, f'<{tag} data-s="{{s}}">{html.replace("{", "{{").replace("}", "}}")}</{tag}>'))
+            cls = ' class="joined"' if joined else ""
+            self.blocks.append((index, f'<{tag}{cls} data-s="{{s}}">{html.replace("{", "{{").replace("}", "}}")}</{tag}>'))
         elif any(p[2] for p in parts):
             self.blocks.append((None, f'<div class="fig">{html.replace("{", "{{").replace("}", "}}")}</div>'))
 

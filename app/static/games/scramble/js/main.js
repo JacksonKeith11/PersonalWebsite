@@ -5,7 +5,7 @@
 import { ARROW_RANGE, BAR_R, BARREL_R, BELT_H, BLINK_H, BULLET_R, CRUMBLE, CRUMBLE_H, DT, FAN_W, HOLE_R, HONEY_W, LEDGE_H, PH, PLANK_H,
   PORTAL_R, PW, RING_R, SPIKE_H, barBalls, barrelAngle, blinkOn, chaseFront, crossbow, fanOf, gusting, jetOn, lavaTop, plankOf,
   posX, posY, prepare, propOn, shots, spawn, step } from './physics.js?v=7';
-import { person, startRoom } from '../../shared/lobby.js?v=1';
+import { person, startRoom } from '../../shared/lobby.js?v=2';
 
 const $ = id => document.getElementById(id);
 const show = screen => { for (const id of ['menu', 'lobby', 'game']) $(id).hidden = id !== screen; };

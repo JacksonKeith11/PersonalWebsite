@@ -6,7 +6,7 @@ import { Board, ROUTE_COLORS } from './board.js?v=8';
 import { Stage } from './mg.js?v=8';
 import { TEAM_COLORS } from './base.js?v=8';
 import * as sfx from './audio.js?v=8';
-import { GameSocket, identity } from '../../shared/net.js?v=1';
+import { GameSocket, identity } from '../../shared/net.js?v=2';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <title>Punchline · Jackson Keith</title>
+  <meta name="description" content="A party game for three to eight friends in the same room: answer silly prompts on your phone, then vote for the funnier answer.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/games/shared/lobby.css?v=2">
+  <link rel="stylesheet" href="/static/games/punchline/game.css?v=1">
+</head>
+<body>
+  <!-- Start: make or join a room -->
+  <div id="menu" class="screen paperish" hidden>
+    <div class="panel">
+      <a class="back" href="/games">&larr; Games</a>
+      <h1>Punchline</h1>
+      <p class="intro">
+        A party game for three to eight friends in the same room. Everyone answers silly prompts on their
+        phone, then the answers go head to head and the room votes for the funnier one.
+      </p>
+      <label class="field">Your name
+        <input id="name" maxlength="16" placeholder="Your name" autocomplete="nickname" spellcheck="false">
+      </label>
+      <div class="choices">
+        <section>
+          <h2>Start a game</h2>
+          <p>Make a room and send your friends its code or link.</p>
+          <button id="create" class="primary" type="button">Make a room</button>
+        </section>
+        <section>
+          <h2>Join friends</h2>
+          <p>Type the code from whoever made the room.</p>
+          <div class="join">
+            <input id="code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+            <button id="join" type="button">Join</button>
+          </div>
+        </section>
+      </div>
+      <section class="tv-start">
+        <h2>Got a TV?</h2>
+        <p>
+          Open this page on a laptop plugged into the TV and make the room there. The TV shows the code,
+          the prompts and the scores; everyone plays on their phone, and the first phone to join runs the game.
+        </p>
+        <button id="tv-create" type="button">Use this screen as the TV</button>
+      </section>
+      <p id="status" role="status"></p>
+      <details class="how">
+        <summary>How to play</summary>
+        <ul>
+          <li>Three to eight players, each on their own phone, ideally in the same room. A TV is optional.</li>
+          <li>Each round, you get two prompts and write a funny answer to each. Every prompt goes to two players.</li>
+          <li>Then the prompts come up one at a time with both answers, no names. Everyone else votes for the one they like more.</li>
+          <li>Each vote is 100 points in round one and 200 in round two. Win every vote (at least two) for a clean-sweep bonus.</li>
+          <li>The final round is one prompt for everyone. Vote for your favourite answer that isn't yours: each vote is worth 300.</li>
+          <li>Anyone who joins mid-game watches, and their votes count too.</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+
+  <!-- The room before the game starts -->
+  <div id="lobby" class="screen paperish" hidden>
+    <div class="panel">
+      <a class="back phone-only" href="/games/punchline">&larr; Leave room</a>
+      <h1 class="phone-only">Room <span id="room-code" class="code"></span></h1>
+      <p class="share phone-only">Send friends this link: <input id="share" readonly aria-label="Link to this room"> <button id="copy" type="button">Copy</button></p>
+      <div class="tv-only tv-join">
+        <p>Join on your phone at <b id="tv-url"></b></p>
+        <p class="tv-code-line">Room code <span id="tv-code" class="code"></span></p>
+      </div>
+      <div class="cols">
+        <section>
+          <h2>Players <small id="count"></small></h2>
+          <ul id="seats" class="people"></ul>
+          <p id="screens" class="note"></p>
+        </section>
+        <section>
+          <h2 class="phone-only">Game</h2>
+          <label class="field-row phone-only">Timer
+            <select id="timer">
+              <option value="normal">On</option>
+              <option value="relaxed">Relaxed (twice as long)</option>
+              <option value="off">Off (wait for everyone)</option>
+            </select>
+          </label>
+          <button id="start" class="primary host-only" type="button">Start the game</button>
+          <p id="lobby-note" class="note"></p>
+          <p class="note phone-only">Playing in one room? <a id="tv-link" target="_blank" rel="noopener">Show this game on a TV</a> (open it on the laptop connected to the TV).</p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- A game: answering, voting, scores -->
+  <div id="game" class="screen paperish" hidden>
+    <div class="panel slim">
+      <header class="top">
+        <b>Punchline</b>
+        <span id="round"></span>
+        <span class="spacer"></span>
+        <span id="clock" class="clock" hidden></span>
+        <span class="tv-only">Room <b id="game-code" class="code"></b></span>
+      </header>
+
+      <form id="write" class="job" hidden>
+        <p id="write-count" class="kicker"></p>
+        <h2 id="write-prompt" class="prompt"></h2>
+        <input id="write-text" class="words" autocomplete="off" enterkeyhint="send" aria-label="Your answer">
+        <p id="write-left" class="note"></p>
+        <button class="primary big" type="submit">Send</button>
+      </form>
+
+      <div id="waiting" class="job" hidden>
+        <h2 id="waiting-title"></h2>
+        <p id="waiting-note" class="note"></p>
+        <ul id="progress" class="people"></ul>
+        <button id="hurry-answers" class="host-only" type="button">Move on without them</button>
+      </div>
+
+      <div id="vote" class="job" hidden>
+        <p id="vote-count" class="kicker"></p>
+        <h2 id="vote-prompt" class="prompt"></h2>
+        <ol id="answers" class="answers"></ol>
+        <p id="sweep" class="sweep" hidden></p>
+        <p id="vote-note" class="note"></p>
+        <div class="row">
+          <button id="hurry-votes" class="host-only" type="button">Stop the vote</button>
+          <button id="next" class="primary big host-only" type="button"></button>
+        </div>
+      </div>
+
+      <div id="scores" class="job" hidden>
+        <h1 id="scores-title"></h1>
+        <ol id="board" class="board"></ol>
+        <p id="scores-note" class="note"></p>
+        <button id="next-round" class="primary big host-only" type="button"></button>
+        <div id="over-bar" class="row" hidden>
+          <button id="again" class="primary host-only" type="button">Play again</button>
+          <a class="button phone-only" href="/games/punchline">Leave</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/games/punchline/js/main.js?v=1"></script>
+</body>
+</html>

@@ -4,7 +4,7 @@ import { Net } from './net.js?v=6';
 import { View, POWER_COLOR } from './render.js?v=6';
 import { setWorld, setPhys, move, rayWorld, rayBox, playerBox } from './physics.js?v=6';
 import { initAudio, sfx, setListener, setVolume } from './audio.js?v=6';
-import { identity } from '../../shared/net.js?v=1';
+import { identity } from '../../shared/net.js?v=2';
 
 const $ = id => document.getElementById(id);
 const MG = 0, RL = 2, KN = 8;

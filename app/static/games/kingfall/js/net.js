@@ -1,6 +1,6 @@
 // The socket (the shared GameSocket) and the clock shared with the server. Boss moves are scheduled in
 // server time, so everything about the boss is drawn at `now()`: the server's clock, right now.
-import { GameSocket, identity } from '../../shared/net.js?v=1';
+import { GameSocket, identity } from '../../shared/net.js?v=2';
 
 export const ME = identity('kingfall');
 

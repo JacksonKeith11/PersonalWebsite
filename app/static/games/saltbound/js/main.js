@@ -6,7 +6,7 @@ import { renderTitle, renderLobby, renderEnd } from './screens.js?v=191';
 import { renderGame, handleFx, teardownGame, onPing, routeRefused } from './hud.js?v=191';
 import { combatBusy } from './combat.js?v=191';
 import * as sfx from './audio.js?v=191';
-import { GameSocket } from '../../shared/net.js?v=1';
+import { GameSocket } from '../../shared/net.js?v=2';
 
 const VERSION = new URL(import.meta.url).searchParams.get('v');
 const params = new URLSearchParams(location.search);

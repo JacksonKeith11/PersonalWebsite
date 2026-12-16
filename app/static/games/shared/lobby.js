@@ -1,4 +1,4 @@
-// The start of a room-code game, shared by Scramble, Holdfast and Overlords: the menu (a name, make a room or
+// The start of a room-code game, shared by Scramble, Holdfast, Overlords and Punchline: the menu (a name, make a room or
 // join one by code), the connection, and the messages every such game gets (welcome, reload,
 // error). The page needs elements with these ids: menu, name, create, code, join, status, and
 // (in its lobby) share and copy. Styles are in lobby.css.
@@ -8,13 +8,15 @@
 //   room.send({ t: 'start' });   room.you   room.code
 //
 // `show(id)` shows one of the page's screens ('menu' is ours); `onMessage(m)` gets every message,
-// `welcome` included, after `you` and `code` are set.
+// `welcome` included, after `you` and `code` are set. Optional: `extra()` adds fields to the hello
+// (Punchline's `screen`), and `auto: false` stops a room link from joining on its own (the page calls
+// `room.connect({ room })` or `room.connect({ create: true })` itself).
 
-import { GameSocket, identity } from './net.js?v=1';
+import { GameSocket, identity } from './net.js?v=2';
 
 const $ = id => document.getElementById(id);
 
-export function startRoom({ key, path, title, show, onMessage }) {
+export function startRoom({ key, path, title, show, onMessage, extra = () => ({}), auto = true }) {
   const { saved, save, tab } = identity(key);
   const room = { you: null, code: null, saved, save };
   let join = null;
@@ -25,7 +27,7 @@ export function startRoom({ key, path, title, show, onMessage }) {
   const sock = new GameSocket(`${path}/ws`, {
     hello: () => ({
       t: 'hello', v: version, name: saved.name || 'Player', token: saved.token, tab,
-      room: room.code || join.room || '', create: !room.code && !!join.create,
+      room: room.code || join.room || '', create: !room.code && !!join.create, ...extra(),
     }),
     onStatus: status,
     onMessage: m => {
@@ -56,6 +58,7 @@ export function startRoom({ key, path, title, show, onMessage }) {
   });
   room.send = m => sock.send(m);
   const connect = opts => { join = opts; room.code = null; sock.open(); };
+  room.connect = connect;
 
   const params = new URLSearchParams(location.search);
   const debug = params.has('debug');
@@ -89,7 +92,7 @@ export function startRoom({ key, path, title, show, onMessage }) {
   });
 
   // Coming back to a room link with a name already saved: straight back in.
-  if (roomParam && saved.name) connect({ room: roomParam });
+  if (auto && roomParam && saved.name) connect({ room: roomParam });
   else show('menu');
   return room;
 }

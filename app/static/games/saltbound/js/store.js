@@ -1,5 +1,5 @@
 // Shared client state and the socket's send(), so screens don't import each other.
-import { identity } from '../../shared/net.js?v=1';
+import { identity } from '../../shared/net.js?v=2';
 
 export const S = {
   you: null, code: null, static: null, world: null, room: null, game: null, saves: [],

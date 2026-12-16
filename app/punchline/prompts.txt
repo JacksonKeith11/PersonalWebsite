@@ -1,0 +1,211 @@
+# Punchline's prompts: one per line. Blank lines and lines starting with # are skipped.
+# {name} is filled in with one of the players (someone who isn't answering that prompt).
+# A game uses 2 x players + 1 prompts, and a room doesn't repeat one until it has used them all.
+
+# ---------------------------------------------------------------- everyday life
+The worst thing to hear your dentist say while their hands are in your mouth
+A terrible name for a nail salon
+The least reassuring thing a pilot could say over the speaker
+A rejected flavour of potato chip
+What your houseplants say about you when you leave the room
+The worst thing to find in a hotel room drawer
+A sign that you've been at the party too long
+A bad thing to say when a cop pulls you over
+The worst possible scent for a candle
+What the "check engine" light is actually trying to tell you
+A terrible thing to yell during a quiet moment at a wedding
+The real reason the printer never works
+A rejected name for a new shade of beige paint
+The worst gift to give a coworker you barely know
+What's actually in the junk drawer
+The least appealing item on a gas station hot food menu
+A bad thing to say while signing a lease
+The worst text to get from your landlord
+Something you should never microwave, learned the hard way
+A terrible password hint
+The worst thing to overhear in a public bathroom
+A good excuse for being three hours late
+A very specific reason to call in sick
+What your car would say if it could talk
+The worst thing to have on a personalised license plate
+A terrible thing to put on a welcome mat
+The worst item to forget when packing for a trip
+A rejected self-checkout machine message
+The weirdest thing to find in a used car
+Something your neighbour definitely does at 3 a.m.
+
+# ---------------------------------------------------------------- jobs and school
+The worst thing to say in a job interview
+A job title that sounds made up but should exist
+A terrible slogan for a funeral home
+A suspicious line item on a company expense report
+What the office microwave has seen
+The worst thing to accidentally reply-all to
+A bad name for a law firm
+A terrible motivational poster
+The worst possible team-building exercise
+A subject they should teach in high school but don't
+The real reason the teacher left the room
+A terrible thing to write on a whiteboard before a meeting
+The worst thing to bring to a potluck at work
+An unusual reason to be fired from a pet store
+The worst job to have as a vampire
+A bad thing to hear from your surgeon right before the anaesthetic kicks in
+The most useless college degree
+A terrible fortune cookie fortune from a business school
+A rejected name for a startup
+What the "other duties as assigned" actually are
+
+# ---------------------------------------------------------------- food and drink
+A terrible name for a food truck
+The worst thing to order at a fancy restaurant
+A cereal mascot that would never sell
+A rejected ice cream flavour
+A bad name for a cocktail
+Something you shouldn't put on a pizza but someone definitely has
+The worst thing a waiter could say after "Enjoy your meal"
+A sign that the sushi place is not a good sushi place
+The secret ingredient in Grandma's famous recipe
+A terrible thing to find at the bottom of your soup
+A rejected candy bar name
+The worst slogan for a bottled water brand
+What the chef says about you in the kitchen
+A cooking show nobody would watch
+The worst possible toppings bar at a frozen yogurt shop
+Something that shouldn't come in a can
+A terrible name for a brunch place
+The worst thing to say to a barista at 6 a.m.
+
+# ---------------------------------------------------------------- dating and family
+The worst thing to say on a first date
+A red flag on a dating profile
+A terrible pickup line for a library
+What your parents' group chat is talking about right now
+The worst thing to say when meeting your partner's parents
+A bad wedding vow
+A terrible theme for a baby shower
+The worst thing to hear during a breakup
+A rejected greeting card message
+Something you should never say at a family reunion
+The worst way to propose
+A terrible thing to name a baby
+The real reason your uncle can't come to Thanksgiving
+The worst gift for a tenth anniversary
+What your grandma actually searches for online
+A terrible anniversary dinner location
+The worst thing to whisper to someone during a movie
+
+# ---------------------------------------------------------------- pop culture and entertainment
+A movie sequel nobody asked for
+A terrible name for a boy band
+The worst possible reality TV show
+A rejected superhero and their useless power
+A terrible title for a self-help book
+The worst final line for a horror movie
+A song that should never be played at a funeral
+A board game that would end friendships
+The worst thing for a magician to pull out of a hat
+A rejected theme park ride
+A terrible name for a heavy metal band
+The worst Olympic sport to add next
+A video game that would be terrible in real life
+A bad title for a mystery novel
+What the villain's actual plan is
+The least scary thing to see in a haunted house
+A celebrity endorsement that would hurt sales
+The worst prize for winning a game show
+A rejected children's book title
+A podcast nobody needs
+A rejected name for a new holiday
+The worst way to start a fairy tale
+A terrible twist ending
+
+# ---------------------------------------------------------------- animals and nature
+What your dog is actually thinking when it stares at you
+A terrible name for a racehorse
+The worst animal to have as a getaway driver
+What cats are secretly plotting
+A rejected name for a new dinosaur
+The worst thing to hear a park ranger say
+What the bird outside your window is yelling every morning
+A terrible animal to bring to show-and-tell
+A new animal that evolution forgot to make
+What the squirrels are really burying
+The worst thing to shout on a camping trip
+What the goldfish is thinking after three seconds
+
+# ---------------------------------------------------------------- weird and hypothetical
+The worst superpower to get at the worst possible time
+The first thing aliens would complain about after landing on Earth
+The worst thing to see written on a time machine's sticky note
+A terrible thing to wish for from a genie
+What ghosts do on their day off
+The worst possible way to discover you're a robot
+A new law that would make everyone a little worse off
+The worst thing to find written on the back of the Mona Lisa
+A terrible thing to say to a fortune teller
+What the Loch Ness Monster does for money
+The worst final words
+What actually happens at the Bermuda Triangle
+A conspiracy theory that would make sense to a toddler
+The worst thing to hear from an angel
+Something you would tell your past self that would not help at all
+The real reason dinosaurs went extinct
+What your shadow does when you're not looking
+The worst message to receive from the future
+A terrible thing to engrave on a gravestone
+The worst rule for a new country
+A useless invention you'd still buy at 2 a.m.
+
+# ---------------------------------------------------------------- tech and the internet
+The worst thing to accidentally post publicly
+A rejected emoji
+The worst app idea that still got funding
+What your phone's autocorrect is secretly trying to say
+A terrible username for a bank account
+The worst Wi-Fi network name to see at a hospital
+A review that would make you not go to a restaurant
+The worst thing for a smart speaker to say unprompted
+What your search history says about you
+A terrible feature for a smart fridge
+The worst thing to see in a group chat at 4 a.m.
+A rejected terms-and-conditions clause
+The worst notification to get during a meeting
+
+# ---------------------------------------------------------------- travel and adventure
+A terrible tourist attraction
+The worst thing to hear from a tour guide
+A bad name for a cruise ship
+Something you should never pack in your carry-on
+The worst souvenir to bring back from vacation
+A terrible slogan for a small town
+The worst thing to hear from the person sitting next to you on a twelve-hour flight
+A rejected national motto
+What the hotel's "complimentary" breakfast really is
+The worst place to get lost
+
+# ---------------------------------------------------------------- about the players ({name} is one of you)
+The real reason {name} was late today
+{name}'s secret talent that nobody has seen
+What {name} would be famous for in another life
+The title of {name}'s autobiography
+{name}'s worst habit, according to their houseplants
+What {name} would bring to a desert island
+The name of {name}'s debut album
+The thing {name} would get arrested for
+What {name} is really thinking right now
+The headline when {name} becomes president
+{name}'s go-to karaoke song
+The worst job {name} could have
+What {name} does when nobody is watching
+The first thing {name} would buy after winning the lottery
+{name}'s dating profile headline
+What {name}'s ghost would haunt
+The reality show {name} would win
+{name}'s catchphrase as a supervillain
+The worst advice {name} has ever given
+What {name} would name their boat
+The crime {name} would commit in a mystery novel
+{name}'s secret ingredient
+The last thing {name} googled
+The flavour of ice cream named after {name}

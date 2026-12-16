@@ -3,7 +3,7 @@
 // changes; a player's job for the step and the finished books arrive once, in their own messages.
 
 import { ERASER, H, PALETTE, Pad, W, WIDTHS, paint, show as showDrawing } from './pad.js?v=1';
-import { GameSocket, identity } from '../../shared/net.js?v=1';
+import { GameSocket, identity } from '../../shared/net.js?v=2';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {

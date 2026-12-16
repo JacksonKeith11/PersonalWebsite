@@ -3,7 +3,7 @@
 // draws the boards, plays back whichever fight is being watched (fight.js), and asks to buy,
 // reroll, buy XP, move and sell.
 
-import { person, startRoom } from '../../shared/lobby.js?v=1';
+import { person, startRoom } from '../../shared/lobby.js?v=2';
 import { Playback } from './fight.js?v=26';
 import { isMuted, play, setMuted } from './sound.js?v=26';
 import { ATLAS_URL, GROUND_AWAY, GROUND_HOME, ICON_COLS, ICONS, ICONS_URL, PORTRAITS, PORTRAITS_URL, POSES, ROWS } from './atlas.js?v=26';

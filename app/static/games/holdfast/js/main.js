@@ -2,7 +2,7 @@
 // tower bar, the items bar and the side panels. The server (app/holdfast/game.py) runs the fight;
 // this only draws it and asks to build, upgrade, sell, give and use items.
 
-import { person, startRoom } from '../../shared/lobby.js?v=1';
+import { person, startRoom } from '../../shared/lobby.js?v=2';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {

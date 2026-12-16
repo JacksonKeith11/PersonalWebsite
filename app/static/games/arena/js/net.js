@@ -1,7 +1,7 @@
 // The WebSocket to the match, the clock shared with the server, and the snapshot buffer that
 // other players are drawn from (INTERP seconds in the past, smoothly interpolated).
 
-import { GameSocket } from '../../shared/net.js?v=1';
+import { GameSocket } from '../../shared/net.js?v=2';
 
 const now = () => performance.now() / 1000;
 

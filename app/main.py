@@ -19,6 +19,7 @@ from .relay import routes as relay_routes
 from .scramble import routes as scramble_routes
 from .holdfast import routes as holdfast_routes
 from .overlords import routes as overlords_routes
+from .punchline import routes as punchline_routes
 from .gamerelay import routes as gamerelay_routes
 from .books import epub
 from .books import routes as books_routes
@@ -134,6 +135,7 @@ app.include_router(relay_routes.router)
 app.include_router(scramble_routes.router)
 app.include_router(holdfast_routes.router)
 app.include_router(overlords_routes.router)
+app.include_router(punchline_routes.router)
 app.include_router(gamerelay_routes.router)
 
 # Books are behind a username rather than the password; see app/books/routes.py.

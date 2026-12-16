@@ -43,14 +43,17 @@ Changes that need someone at the Mac (say so in the commit message and to the us
 - `app/overlords/` and `app/static/games/overlords/`: Overlords, an auto-battler for 2-4 players with bots (a shop,
   bench and hex board each, units that merge into stars, sixteen traits; every fight is simulated on a FastAPI
   WebSocket server and played back in every browser, so anyone can watch any fight) at `/games/overlords`
+- `app/punchline/` and `app/static/games/punchline/`: Punchline, a prompt-and-vote party game for 3-8 friends in the
+  same room on their phones (two prompts each, head-to-head votes, a final for everyone; an optional TV screen; rooms
+  by code, a FastAPI WebSocket server; the prompts are `app/punchline/prompts.txt`) at `/games/punchline`
 - `app/gamerelay/`: a packet relay at `/netrelay/ws` for Darkbloodsouls Ring, a Godot game in its own repo, so its
   online co-op needs no port forwarding (rooms by code, a star from the host to its clients; no page)
-- `app/rooms.py` and `app/static/games/shared/net.js`: what the eight multiplayer games share (the WebSocket loop,
+- `app/rooms.py` and `app/static/games/shared/net.js`: what the nine multiplayer games share (the WebSocket loop,
   sending, room codes; the browser's identity and reconnecting socket); `games/shared/lobby.js` and `lobby.css`:
-  the menu and lobby Scramble, Holdfast and Overlords share
+  the menu and lobby Scramble, Holdfast, Overlords and Punchline share
 - `tools/`: dev scripts (the tactics game's headless autoplay test, `threefold-art/`, the Python that draws its
   sprites, `song-guesser-check.js`, which checks Song Guesser's arrangements, and `song-guesser-midi/`, which
-  turns MIDI transcriptions into Song Guesser choruses, `arena-*`, Frag Arena's checks, `brawl-*`, Board Brawl's, and `saltbound-*` plus `saltbound-art/`, Saltbound's; `kingfall-*` plus `kingfall-art/`, Kingfall's; `relay-*`, Sketch Relay's; `scramble-*`, Scramble's; `holdfast-*`, Holdfast's; `overlords-*` plus `overlords-art/`, Overlords'; `gamerelay-check.py`, the game relay's; `check-all.sh`, every fast check, and
+  turns MIDI transcriptions into Song Guesser choruses, `arena-*`, Frag Arena's checks, `brawl-*`, Board Brawl's, and `saltbound-*` plus `saltbound-art/`, Saltbound's; `kingfall-*` plus `kingfall-art/`, Kingfall's; `relay-*`, Sketch Relay's; `scramble-*`, Scramble's; `holdfast-*`, Holdfast's; `overlords-*` plus `overlords-art/`, Overlords'; `punchline-*`, Punchline's; `gamerelay-check.py`, the game relay's; `check-all.sh`, every fast check, and
   `bump-version.py`, the cache versions)
 - `data/`: runtime data (SQLite, books, audio); gitignored
 
@@ -72,6 +75,7 @@ up front. Read the matching one before you change something in that area:
 | Saltbound skills, classes, dice or balance | `docs/saltbound-skills.md` too |
 | `app/kingfall/`, `app/static/games/kingfall/`, `tools/kingfall-*`, `tools/kingfall-art/` | `docs/kingfall.md` |
 | `app/relay/`, `app/static/games/relay/`, `tools/relay-*` | `docs/relay.md` |
+| `app/punchline/`, `app/static/games/punchline/`, `tools/punchline-*` | `docs/punchline.md` |
 | `app/gamerelay/`, `tools/gamerelay-check.py` (the Godot game's relay; not Sketch Relay) | `docs/gamerelay.md` |
 | `app/scramble/`, `app/static/games/scramble/`, `tools/scramble-*` | `docs/scramble.md` |
 | `app/holdfast/`, `app/static/games/holdfast/`, `tools/holdfast-*` | `docs/holdfast.md` |

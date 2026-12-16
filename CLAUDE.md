@@ -45,7 +45,7 @@ Changes that need someone at the Mac (say so in the commit message and to the us
   WebSocket server and played back in every browser, so anyone can watch any fight) at `/games/overlords`
 - `app/punchline/` and `app/static/games/punchline/`: Punchline, a prompt-and-vote party game for 3-8 friends in the
   same room on their phones (two prompts each, head-to-head votes, a final for everyone; an optional TV screen; rooms
-  by code, a FastAPI WebSocket server; the prompts are `app/punchline/prompts.txt`) at `/games/punchline`
+  by code, a FastAPI WebSocket server; the prompts are `app/punchline/prompts.txt`, and the opt-in adult ones `prompts-spicy.txt`) at `/games/punchline`
 - `app/gamerelay/`: a packet relay at `/netrelay/ws` for Darkbloodsouls Ring, a Godot game in its own repo, so its
   online co-op needs no port forwarding (rooms by code, a star from the host to its clients; no page)
 - `app/rooms.py` and `app/static/games/shared/net.js`: what the nine multiplayer games share (the WebSocket loop,

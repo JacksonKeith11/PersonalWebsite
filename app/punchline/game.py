@@ -11,6 +11,8 @@ A laptop on the TV can join a room as a *screen*: it shows the room code, the pr
 and the scores in big type, and never plays or votes. Anyone who joins mid-game watches and votes
 with the audience; their votes count like anyone else's.
 
+The prompts are clean unless the host picks "mixed" or "spicy" in the lobby (`mix`).
+
 A room is one game table: `Room.handle` takes the browsers' messages, and the (small) state is sent
 to everyone whenever it changes, each copy with that person's own prompts in it (`mine`).
 """
@@ -20,7 +22,7 @@ import random
 import time
 
 from ..rooms import Codes, Refused, clean, hang_up, push
-from .prompts import PROMPTS
+from .prompts import PROMPTS, SPICY
 
 MIN_PLAYERS = 3
 MAX_PLAYERS = 8
@@ -36,6 +38,7 @@ SWEEP = 100  # times the round: every vote (at least two) went one way
 TIMES = {"normal": {"answer": 90, "final": 60, "vote": 20},
          "relaxed": {"answer": 180, "final": 120, "vote": 40}}
 TIMERS = ("normal", "relaxed", "off")
+MIXES = ("clean", "mixed", "spicy")  # which prompts: the clean list, both, or only the spicy one
 GRACE = 2.5  # after the clock runs out, for browsers to send in what's in the box
 REVEAL = 8  # seconds a result stays up before the next prompt (with a timer on)
 
@@ -61,6 +64,7 @@ class Room:
         self.next_id = 1
         self.host = None
         self.timer = "normal"
+        self.mix = "clean"
         self.phase = "lobby"  # lobby, answer, vote, scores, over
         self.round = 0
         self.order = []  # the ids of who's playing
@@ -172,6 +176,8 @@ class Room:
         host = p.id == self.host
         if t == "timer" and host and self.phase == "lobby" and msg.get("v") in TIMERS:
             self.timer = msg["v"]
+        elif t == "mix" and host and self.phase == "lobby" and msg.get("v") in MIXES:
+            self.mix = msg["v"]
         elif t == "start" and host and self.phase == "lobby":
             self.start()
         elif t == "answer" and self.phase == "answer":
@@ -206,10 +212,11 @@ class Room:
 
     def pick_prompt(self, authors):
         """A prompt the room hasn't had yet, with any {name} filled in by someone not answering it."""
-        fresh = [q for q in PROMPTS if q not in self.used]
+        pool = {"clean": PROMPTS, "mixed": PROMPTS + SPICY, "spicy": SPICY}[self.mix]
+        fresh = [q for q in pool if q not in self.used]
         if not fresh:
-            self.used.clear()
-            fresh = list(PROMPTS)
+            self.used.difference_update(pool)
+            fresh = list(pool)
         prompt = random.choice(fresh)
         self.used.add(prompt)
         if "{name}" in prompt:
@@ -374,7 +381,7 @@ class Room:
 
     def send_state(self):
         st = {
-            "t": "state", "phase": self.phase, "host": self.host, "timer": self.timer,
+            "t": "state", "phase": self.phase, "host": self.host, "timer": self.timer, "mix": self.mix,
             "round": self.round, "final": self.final(),
             "players": [{"id": p.id, "name": p.name, "color": p.color, "on": p.connected, "screen": p.screen,
                          "playing": self.playing(p), "score": p.score, "gained": self.gained.get(p.id, 0),

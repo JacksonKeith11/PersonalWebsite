@@ -209,3 +209,69 @@ The crime {name} would commit in a mystery novel
 {name}'s secret ingredient
 The last thing {name} googled
 The flavour of ice cream named after {name}
+
+# ---------------------------------------------------------------- the styles players like best
+# Short, specific situations with lots of room: "worst thing to yell", "bad substitute for",
+# "worst person to invite", a sign, a slogan, a name.
+The worst thing to yell during a moment of silence
+A bad thing to shout at a toddler's birthday party
+The worst thing to yell while being carried out of a building
+A bad thing to scream on a roller coaster
+The worst person to invite to your intervention
+The worst person to be stuck in an elevator with
+The worst celebrity to have as a roommate
+The worst person to get as your therapist
+A bad substitute for toilet paper
+A bad substitute for a pillow
+A bad substitute for a wedding ring
+A bad substitute for a seatbelt
+A terrible thing to keep as a pet in a studio apartment
+A sign you should leave a restaurant immediately
+A sign your house is haunted, but by a lazy ghost
+A sign you've hired the wrong babysitter
+A terrible slogan for a dating site for ghosts
+A terrible slogan for a gym
+A terrible slogan for a bank
+A terrible slogan for a cemetery
+The worst name for a pet goldfish
+The worst name for a yacht
+The worst name for a retirement home
+The worst name for a hurricane
+The worst thing to say at your own surprise party
+The worst thing to say while being knighted
+The worst thing to say in a eulogy
+The worst thing to say to a mime
+The worst thing to say when you win an award
+Something you should never say to a tattoo artist
+Something you should never say to a hairdresser holding scissors
+Something you should never say to a judge
+Something you should never yell in a library
+A terrible secret to tell on your deathbed
+The worst way to end a phone call with your boss
+The worst way to break the ice at a funeral
+The worst way to announce a pregnancy
+The worst thing to learn at a DNA test results party
+A terrible piece of advice from a fortune cookie
+A terrible piece of advice for a first-time skydiver
+A terrible piece of advice to give a new parent
+A bad reason to start a war
+A bad reason to get a tattoo
+A bad reason to move to another country
+The worst thing to bring to show-and-tell as an adult
+The worst thing to bring to a baby shower
+The worst thing to bring to a job interview
+A rejected Girl Scout cookie flavour
+A rejected Disney princess
+A rejected Olympic mascot
+A rejected Hallmark holiday
+A rejected sequel to a classic movie
+The worst thing to find out about your new house after you've moved in
+The worst thing to discover in your grandparents' attic
+The worst thing to find in your Halloween candy as an adult
+What the "secret menu" at a fast food place should really have
+The most useless thing to have in a zombie apocalypse
+The worst superhero sidekick
+The last thing you want to hear from a lifeguard
+The last thing you want to hear from your mechanic
+The last thing you want to hear from an air traffic controller
+The last thing you want to hear from your wedding photographer

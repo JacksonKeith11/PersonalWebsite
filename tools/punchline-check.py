@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.punchline import game  # noqa: E402
-from app.punchline.prompts import PROMPTS  # noqa: E402
+from app.punchline.prompts import PROMPTS, SPICY  # noqa: E402
 from app.rooms import Refused  # noqa: E402
 
 
@@ -161,9 +161,11 @@ def play_out(room, browsers, tv=None, fan=False):
 
 
 async def main():
-    assert len(PROMPTS) >= 2 * game.MAX_PLAYERS + 1
-    assert len(set(PROMPTS)) == len(PROMPTS), "a prompt is in the list twice"
-    assert all(len(p) <= 120 for p in PROMPTS), "a prompt is too long for a phone"
+    for prompts in (PROMPTS, SPICY):
+        assert len(prompts) >= 2 * game.MAX_PLAYERS + 1
+        assert all(len(p) <= 120 for p in prompts), "a prompt is too long for a phone"
+    both = PROMPTS + SPICY
+    assert len(set(both)) == len(both), "a prompt is in the lists twice"
 
     for n in range(game.MIN_PLAYERS, game.MAX_PLAYERS + 1):
         room = game.Room("TEST")
@@ -243,6 +245,26 @@ async def main():
     room.used = set(PROMPTS)
     room.pick_prompt([])
     assert len(room.used) == 1
+
+    # Clean by default; only the host picks spicy, and only in the lobby.
+    room = game.Room("TEST")
+    four = [Browser(room, f"S{i}") for i in range(4)]
+    assert room.mix == "clean" and four[0].st["mix"] == "clean"
+    four[1].do(t="mix", v="spicy")
+    four[0].do(t="mix", v="filthy")
+    assert room.mix == "clean"
+    four[0].do(t="mix", v="spicy")
+    assert room.mix == "spicy" and four[2].st["mix"] == "spicy"
+    four[0].do(t="start")
+    four[0].do(t="mix", v="clean")
+    assert room.mix == "spicy"
+    named = [p.name for p in room.players.values()]
+    unnamed = lambda q: any(q == s.replace("{name}", n) for s in SPICY for n in named)  # noqa: E731
+    assert all(m["prompt"] in SPICY or unnamed(m["prompt"]) for m in room.matchups)
+    room.mix = "mixed"
+    room.used = set(PROMPTS) | set(SPICY)
+    room.pick_prompt([])
+    assert len(room.used) == 1, "running out of the mixed list didn't start it again"
 
     # Everyone leaves mid-vote: the clock running out waits for someone to come back.
     room = game.Room("TEST")

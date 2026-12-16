@@ -89,9 +89,12 @@ function renderLobby() {
   $('count').textContent = `${n} of ${max}`;
   $('seats').replaceChildren(...all.map(p => person(p, room.you, p.id === st.host ? 'Host' : '')));
   const screens = st.players.filter(p => p.screen && p.on).length;
-  $('screens').textContent = screens ? 'The TV is connected.' : '';
+  $('screens').textContent = [screens ? 'The TV is connected.' : '',
+    { mixed: 'Spicy prompts are on (adults only).', spicy: 'Only spicy prompts (adults only).' }[st.mix] || ''].join(' ').trim();
   $('timer').value = st.timer;
   $('timer').disabled = !isHost();
+  $('mix').value = st.mix;
+  $('mix').disabled = !isHost();
   $('start').disabled = n < min;
   $('lobby-note').textContent =
     !n ? 'Waiting for players to join.'
@@ -253,6 +256,7 @@ $('again').addEventListener('click', () => send({ t: 'again' }));
 // ---------------------------------------------------------------- the lobby's controls, and the clock
 
 $('timer').addEventListener('change', () => send({ t: 'timer', v: $('timer').value }));
+$('mix').addEventListener('change', () => send({ t: 'mix', v: $('mix').value }));
 $('start').addEventListener('click', () => send({ t: 'start' }));
 
 // When the clock runs out on an answer, send whatever is in the box.

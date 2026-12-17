@@ -90,7 +90,7 @@ function renderLobby() {
   $('seats').replaceChildren(...all.map(p => person(p, room.you, p.id === st.host ? 'Host' : '')));
   const screens = st.players.filter(p => p.screen && p.on).length;
   $('screens').textContent = [screens ? 'The TV is connected.' : '',
-    { mixed: 'Spicy prompts are on (adults only).', spicy: 'Only spicy prompts (adults only).' }[st.mix] || ''].join(' ').trim();
+    { mixed: 'Spicy prompts are on (adults only).', spicy: 'Only spicy prompts (adults only).', clean: 'Clean prompts only.' }[st.mix] || ''].join(' ').trim();
   $('timer').value = st.timer;
   $('timer').disabled = !isHost();
   $('mix').value = st.mix;

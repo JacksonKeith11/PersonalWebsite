@@ -11,7 +11,7 @@ A laptop on the TV can join a room as a *screen*: it shows the room code, the pr
 and the scores in big type, and never plays or votes. Anyone who joins mid-game watches and votes
 with the audience; their votes count like anyone else's.
 
-The prompts are clean unless the host picks "mixed" or "spicy" in the lobby (`mix`).
+The prompts mix the clean and the adult lists unless the host picks "clean" or "spicy" in the lobby (`mix`).
 
 A room is one game table: `Room.handle` takes the browsers' messages, and the (small) state is sent
 to everyone whenever it changes, each copy with that person's own prompts in it (`mine`).
@@ -64,7 +64,7 @@ class Room:
         self.next_id = 1
         self.host = None
         self.timer = "normal"
-        self.mix = "clean"
+        self.mix = "mixed"
         self.phase = "lobby"  # lobby, answer, vote, scores, over
         self.round = 0
         self.order = []  # the ids of who's playing

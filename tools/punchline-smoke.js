@@ -120,8 +120,9 @@ async function serve() {
     if (await bo.isVisible('#start')) throw new Error('a guest was offered the Start button');
     if (!await ada.isVisible('#start')) throw new Error('the first player to join is not the host');
     await ada.selectOption('#timer', 'off');
-    await ada.selectOption('#mix', 'mixed');
-    await cy.waitForFunction(() => document.getElementById('timer').value === 'off' && document.getElementById('mix').value === 'mixed');
+    if (await cy.inputValue('#mix') !== 'mixed') throw new Error('the prompts are not clean and spicy by default');
+    await ada.selectOption('#mix', 'clean');
+    await cy.waitForFunction(() => document.getElementById('timer').value === 'off' && document.getElementById('mix').value === 'clean');
     await shot(tv, '2-lobby-tv');
     await shot(ada, '2-lobby-phone');
     await ada.click('#start');

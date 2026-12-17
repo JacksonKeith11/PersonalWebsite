@@ -43,8 +43,8 @@ can take everyone back to the lobby.
 - **The audience**: anyone who joins once a game has started watches, and gets a vote on every
   prompt like a player who isn't in it. They leave the room for good when they disconnect.
 - `app/punchline/prompts.txt` is the clean prompt list, one per line, with `#` comments;
-  `prompts-spicy.txt` is the adult one. The host picks `mix` in the lobby: `clean` (the default),
-  `mixed` (both lists) or `spicy` (only the adult one). `{name}` is filled in with a player who
+  `prompts-spicy.txt` is the adult one. The host picks `mix` in the lobby: `mixed` (both lists, the
+  default, at the owner's request), `clean` or `spicy` (only the adult one). `{name}` is filled in with a player who
   isn't answering that prompt (`pick_prompt`). A room doesn't repeat a prompt until it has used
   the whole pool. A game uses `2 x players + 1`.
 - The prompts are written for this game. Jackbox's own prompts (which fan sites list in full) stay
@@ -60,9 +60,10 @@ can take everyone back to the lobby.
   clock runs out (browsers send what's in the box; a prompt with one answer wins by default with
   100 times the round, one with none is skipped), or when the host moves on without them. A vote
   ends when everyone allowed to vote has, or on the clock, or when the host stops it.
-- **Clean unless the host says otherwise.** The page is public, so the spicy list is opt-in per
-  room and labelled "adults"; the spicy list's header has its house rules (no kids, nothing hateful,
-  nothing non-consensual).
+- **Spicy by default, clean on request.** The owner wants the adult prompts in by default, so the
+  page and the games list say some prompts are for adults, and the host can switch a room to clean
+  only. The spicy list's header has its house rules (no kids, nothing hateful, nothing
+  non-consensual).
 - **Anonymous until the result.** Answers carry no author before the result, and the vote is by
   position in `show`, not by player.
 - **Someone who drops comes back to the same seat** (the token in `localStorage`), with their

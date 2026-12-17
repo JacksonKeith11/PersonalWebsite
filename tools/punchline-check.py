@@ -242,17 +242,18 @@ async def main():
     finally:
         game.PROMPTS = game_prompts
     # A room runs out of fresh prompts and starts the list again.
+    room.mix = "clean"
     room.used = set(PROMPTS)
     room.pick_prompt([])
     assert len(room.used) == 1
 
-    # Clean by default; only the host picks spicy, and only in the lobby.
+    # Both lists by default; only the host changes that, and only in the lobby.
     room = game.Room("TEST")
     four = [Browser(room, f"S{i}") for i in range(4)]
-    assert room.mix == "clean" and four[0].st["mix"] == "clean"
+    assert room.mix == "mixed" and four[0].st["mix"] == "mixed"
     four[1].do(t="mix", v="spicy")
     four[0].do(t="mix", v="filthy")
-    assert room.mix == "clean"
+    assert room.mix == "mixed"
     four[0].do(t="mix", v="spicy")
     assert room.mix == "spicy" and four[2].st["mix"] == "spicy"
     four[0].do(t="start")

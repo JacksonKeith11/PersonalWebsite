@@ -17,7 +17,7 @@ are done.
   Change it in that repo, then sync; don't edit the copy here.
 - **`worker.py`** runs in the `translator` container (`python -m app.translator.worker`). It serves
   projects oldest first, a chunk of ten new chapters at a time (`projects.CHUNK`): extract terms
-  from every chapter up to the chunk, decide new terms, summarize, translate the chunk plus up to ten
+  from every chapter up to the chunk and thirty past it (`LOOKAHEAD`), decide new terms, summarize, translate the chunk plus up to ten
   earlier chapters a glossary change made stale, then rebuild the English EPUB from every translated
   chapter and `epub.save` it (first time) or `epub.update` it (after), which keeps the book's id,
   reading position and the narration of unchanged chapters.
@@ -28,8 +28,9 @@ are done.
 - **The page** (`routes.py`, `page.py`, `translate.js`) polls `/books/translate/api/state` every 5 s
   while visible. Per project: progress, what the worker is doing, Pause/Resume, Read (the English
   book), Try again (shown after failures, errors and during a limit wait, where it ends the wait),
-  settings (translate model, stop after chapter N, delete) and the glossary (search, change a
-  rendering, mark "not a term", add a term), plus the worker's recent log.
+  settings (translate model, stop after chapter N, delete), the glossary (search, change a
+  rendering, mark "not a term", add a term), each translated chapter's warnings (from
+  `warnings.json`, loaded when opened), skipped chapters with the reason, and the worker's recent log.
 - **Files:** `projects.py`'s docstring is the map of `data/translator/<id>/`. The web side writes only
   `project.json` and `edits/`; the worker writes `status.json`, `glossary.json` and the SQLite store,
   and `data/translator/worker.json` (a heartbeat every 30 s; the page says the service is down after
@@ -59,6 +60,20 @@ are done.
 
 ## Gotchas
 
+- **Why the look-ahead.** The extractor reads one chapter at a time on low effort and misses names
+  that only stand out when they come up again. Without it, deciding the terms a later chunk turned
+  up made earlier chapters stale: in the first real run, 5 of the first 15 chapters were translated
+  twice within minutes. Extracting thirty chapters ahead costs nothing extra (each chapter is still
+  extracted once), but the first chunk waits for about forty extractions before its first
+  translation.
+- **Warnings are kept chapters.** A chapter is saved when only soft problems remain after one repair
+  (a glossary rendering not found, an avoided rendering used); hard ones (missing, duplicate or
+  empty paragraphs, Chinese left in) fail it. A reply with a paragraph number past the end gets one
+  full retry with a numbering note (`retried` in the output), since a split paragraph shifts every
+  later one and can't be fixed paragraph by paragraph; that used to fail the chapter outright.
+- **A finished project isn't rescanned** every pass: once a step finds nothing to do, the worker
+  remembers `project.json`'s mtime and skips the project until it changes or a glossary edit lands
+  (`Run.quiet`, cleared in `apply_edits`). It's in memory, so a restart rescans once.
 - **Claude Code in the image** is the native binary from its npm package
   (`@anthropic-ai/claude-code-linux-<arch>`), fetched with Python so the image needs no apt or
   Node. It's pinned by `CLAUDE_CODE_VERSION` in `Dockerfile.translator` and doesn't update itself.

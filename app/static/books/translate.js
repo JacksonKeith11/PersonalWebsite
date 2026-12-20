@@ -74,7 +74,7 @@
     r.pause = el("button", { className: "btn", type: "button" });
     r.read = el("a", { className: "btn", textContent: "Read" });
     r.retry = el("button", { className: "btn", type: "button", textContent: "Try again" });
-    r.failed = el("p", { className: "hint" });
+    r.failed = el("div", { className: "failed" });
 
     r.pause.addEventListener("click", () => change(p.id, { paused: !r.paused }));
     r.retry.addEventListener("click", () => change(p.id, { retry: true }, "Trying again"));
@@ -112,6 +112,14 @@
     const glossary = el("details", {}, el("summary", { textContent: "Glossary" }), r.edits, r.gloss);
     glossary.addEventListener("toggle", () => glossary.open && loadGlossary(p.id));
 
+    // What the checks still flagged in translated chapters
+    r.warnSummary = el("summary", { textContent: "Warnings" });
+    r.warnList = el("div", { className: "warnings" });
+    r.warnings = el("details", {}, r.warnSummary,
+      el("p", { className: "hint", textContent: "Problems the checks still found after one repair, such as a glossary name not used. The chapters were kept; change the glossary or check the wording in the reader. [0] is the title, [1] the first paragraph." }),
+      r.warnList);
+    r.warnings.addEventListener("toggle", () => r.warnings.open && loadWarnings(p.id));
+
     // Activity
     r.log = el("ol", { className: "log" });
     const activity = el("details", {}, el("summary", { textContent: "Activity" }), r.log);
@@ -119,7 +127,7 @@
     const root = el("section", { className: "card project" },
       r.title, r.bar, r.count, r.state,
       el("div", { className: "actions" }, r.pause, r.read, r.retry),
-      r.failed, settings, glossary, activity);
+      r.failed, settings, glossary, r.warnings, activity);
     $("#projects").append(root);
     cards.set(p.id, { root, r, entries: [] });
   }
@@ -143,7 +151,14 @@
     r.retry.hidden = !(failed.length || s.state === "error" || s.state === "waiting");
     r.retry.textContent = s.state === "waiting" ? "Try now" : "Try again";
     r.failed.hidden = !failed.length;
-    r.failed.textContent = failed.length ? `Skipped after failing twice: ${failed.map((f) => f.label).join(", ")}.` : "";
+    r.failed.replaceChildren(...(failed.length ? [
+      el("p", { textContent: "Skipped after failing twice (Try again to retry):" }),
+      el("ul", {}, ...failed.map((f) => el("li", {}, el("b", { textContent: f.label }), f.error ? ` — ${f.error}` : ""))),
+    ] : []));
+    const warnKey = `${s.warned || 0}/${s.warnings || 0}/${s.published || 0}`;
+    r.warnSummary.textContent = s.warnings ? `Warnings (${s.warnings} in ${s.warned} chapter${s.warned === 1 ? "" : "s"})` : "Warnings (none)";
+    if (r.warnings.open && r.warnKey !== warnKey) loadWarnings(p.id);
+    r.warnKey = warnKey;
     r.edits.textContent = p.pending_edits ? `${p.pending_edits} glossary change(s) waiting; they apply before the next chapter starts.` : "Tap a term to change its English. Chapters using it are translated again.";
     if (document.activeElement !== r.model) r.model.value = p.model;
     if (document.activeElement !== r.target) r.target.value = p.target || "";
@@ -159,6 +174,23 @@
     } catch (err) {
       notice(err.message, true);
     }
+  }
+
+  // ------------------------------------------------------------------ warnings
+
+  async function loadWarnings(id) {
+    const { r } = cards.get(id);
+    let found;
+    try {
+      found = await call(`/projects/${id}/warnings`);
+    } catch (err) {
+      notice(err.message, true);
+      return;
+    }
+    r.warnList.replaceChildren(...(found.length ? found.map((c) => el("section", {},
+      el("h3", { textContent: `${c.label}${c.title ? ` · ${c.title}` : ""}` }),
+      c.retried ? el("p", { className: "hint", textContent: "Translated a second time in full after the first try came back misnumbered." }) : null,
+      el("ul", {}, ...c.warnings.map((w) => el("li", { textContent: w }))))) : [el("p", { className: "hint", textContent: "No warnings." })]));
   }
 
   // ------------------------------------------------------------------ glossary

@@ -83,7 +83,7 @@ def make_epub() -> bytes:
 # ------------------------------------------------------------------ a scripted model
 
 WORDS = {"艾伦": "Allen", "格雷": "Gray", "灰港": "Ashport", "守灯会": "Lamplighters"}
-calls = {"n": 0, "translate": 0, "limit_at": None, "broken": set()}
+calls = {"n": 0, "translate": 0, "limit_at": None, "broken": set(), "stray": set()}
 
 
 def handler(req):
@@ -120,6 +120,10 @@ def handler(req):
             return "[0] nothing useful"
         names = [glossary.get(zh, en) for zh, en in WORDS.items() if zh in text]
         lines.append(f"[{n}] English paragraph {n}" + (f" with {', '.join(names)}" if names else ""))
+    stray = {t for t in calls["stray"] if t in body}
+    if stray and req.system == prompts.TRANSLATE_SYSTEM:
+        calls["stray"] -= stray   # once: a paragraph number past the end, as if one were split
+        lines.append(f"[{len(lines)}] A stray extra line")
     return "\n".join(lines)
 
 
@@ -177,7 +181,18 @@ try:
 
     # The worker takes it all the way
     w = worker.Worker(backend)
+    projects.CHUNK, worker.LOOKAHEAD = 2, 2
+    calls["stray"] = {"敲门声响起"}   # chapter 2's first answer comes back misnumbered
+    w.once()
+    run = w.runs[pid]
+    seq = {c.title: c.seq for c in run.store.chapters()}
+    check(set(run.store.outputs("translate")) == {seq["来客"], seq["雨夜"]} and
+          set(run.store.outputs("extract")) == {seq[t] for t in ("雨夜", "来客", "夜行", "灯塔")},
+          "the first chunk is translated after finding names two chapters further on")
     check(drain(w), "the worker runs out of work")
+    projects.CHUNK, worker.LOOKAHEAD = 10, 30
+    check(run.store.output_data("translate", seq["来客"])["retried"] and not calls["stray"],
+          "a misnumbered answer gets one full retry instead of failing the chapter")
     status = projects.status(pid)
     check(status.get("state") == "done" and status.get("translated") == 5 and status.get("chapters") == 5,
           f"all five chapters translated (state {status.get('state')}, {status.get('translated')})")
@@ -196,6 +211,15 @@ try:
     view = state["projects"][0]
     check(view["english"]["id"] == english_id and state["books"] == [],
           "the page links the English book, and offers neither book for a new translation")
+    warned = client.get(f"/books/translate/api/projects/{pid}/warnings").json()
+    check(warned and all(c["warnings"] and c["label"].startswith("Chapter") for c in warned)
+          and view["status"]["warned"] == len(warned)
+          and view["status"]["warnings"] == sum(len(c["warnings"]) for c in warned),
+          f"the page gets each chapter's warnings ({len(warned)} chapter(s))")
+    updated = projects.status(pid)["updated"]
+    before = calls["n"]
+    check(not w.once() and projects.status(pid)["updated"] == updated and calls["n"] == before,
+          "a finished translation isn't rescanned until something changes")
 
     # A glossary edit sends the chapters using the term back, and updates the same book
     rev = book["rev"]
@@ -249,6 +273,7 @@ try:
     status = projects.status(pid)
     check([f["label"] for f in status["failed"]] == ["Chapter 5"] and status["state"] == "done",
           f"a broken chapter is skipped after two tries ({status['failed']})")
+    check("paragraph problem" in status["failed"][0]["error"], "and the page is told why")
     calls["broken"] = set()
     client.post(f"/books/translate/api/projects/{pid}", json={"retry": True})
     drain(w)

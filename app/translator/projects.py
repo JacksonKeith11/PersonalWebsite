@@ -6,6 +6,7 @@ Each project is a folder under data/translator/<id>/:
                  Only the web side writes it.
   status.json    what the worker is doing. Only the worker writes it.
   glossary.json  the glossary as the worker last saw it, for the page to show.
+  warnings.json  what the checks still flagged in each translated chapter, for the page.
   edits/         glossary changes from the page, one JSON file each, waiting for the worker.
   lotm.sqlite    the translator's own store (chapters, glossary, outputs). Only the worker
                  opens it, so the two containers never share a SQLite file.
@@ -95,6 +96,10 @@ def status(pid: str) -> dict:
 
 def glossary(pid: str) -> list[dict]:
     return read_json(ROOT / pid / "glossary.json", [])
+
+
+def warnings(pid: str) -> list[dict]:
+    return read_json(ROOT / pid / "warnings.json", [])
 
 
 def add_edit(pid: str, edit: dict) -> None:

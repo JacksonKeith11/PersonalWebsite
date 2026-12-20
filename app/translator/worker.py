@@ -13,6 +13,7 @@ projects.py). Pausing, deleting and glossary edits are picked up between chapter
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -40,6 +41,10 @@ HEARTBEAT = projects.ROOT / "worker.json"
 IDLE = 10            # seconds between looks when there's nothing to do
 SETUP_RETRY = 15 * 60
 MAX_ATTEMPTS = 2     # a chapter that fails this often at a stage is skipped until Retry
+# Chapters past the ones being translated whose names and terms are found (and given English)
+# first. A name the extractor misses in one chapter is usually caught in a later one; finding it
+# before the earlier chapter is translated saves translating that chapter again.
+LOOKAHEAD = 30
 EFFORT = {"extract": "low", "decide": "high", "summarize": "low", "translate": "medium"}
 LOTM = "诡秘之主"
 
@@ -69,6 +74,8 @@ class Run:
         self.status = projects.status(pid) or {}
         self.status.setdefault("log", [])
         self.status.setdefault("attempts", {})
+        self.status.setdefault("errors", {})
+        self.quiet: int | None = None   # project.json's mtime when the step last found nothing to do
 
     # ------------------------------------------------------------------ status
 
@@ -100,7 +107,8 @@ class Run:
 
     # ---------------------------------------------------------------- glossary
 
-    def apply_edits(self) -> None:
+    def apply_edits(self) -> bool:
+        """Apply the page's glossary edits. Returns whether there were any."""
         added = changed = False
         for path, e in projects.pending_edits(self.id):
             zh = str(e.get("zh", "")).strip()
@@ -124,8 +132,11 @@ class Run:
             path.unlink(missing_ok=True)
         if added:
             recount_terms(self.store)
+        if changed:
+            self.quiet = None   # the glossary changed, so chapters may be stale again
         if changed or not (self.dir / "glossary.json").exists():
             self.write_glossary()
+        return changed
 
     def write_glossary(self) -> None:
         terms = [t for t in self.store.terms(TERM_ACTIVE) if t.en]
@@ -184,6 +195,9 @@ class Run:
                 if c.seq in still:
                     key = f"{stage.name}:{c.seq}"
                     self.status["attempts"][key] = self.status["attempts"].get(key, 0) + 1
+                    prefix = f"{label(c)}: "
+                    msg = next((f[len(prefix):] for f in stats.failed if f.startswith(prefix)), "")
+                    self.status["errors"][key] = msg
             self.set()
 
     def step(self, backend) -> bool:
@@ -191,12 +205,15 @@ class Run:
         project = self.project()
         if not project:
             return False
+        mtime = (self.dir / "project.json").stat().st_mtime_ns
         self.apply_edits()
+        if self.quiet == mtime:
+            return False   # finished, and nothing has changed since
         if project.get("paused"):
             self.set(state="paused", detail="", waiting_until=None)
             return False
         if project.get("retry", 0) != self.status.get("retry_seen", 0):
-            self.status["attempts"] = {}
+            self.status["attempts"], self.status["errors"] = {}, {}
             self.set(retry_seen=project.get("retry", 0), error="")
         if not self.ingest(project):
             return False
@@ -211,22 +228,26 @@ class Run:
         stale = [c for c in pending if c.seq in done][:projects.CHUNK]
         self.count(chapters, done, pending, skip)
         if not new and not stale:
+            self.write_warnings(chapters)
             self.publish(project, cfg, force=False)
             self.set(state="done", stage="", detail="", waiting_until=None)
+            self.quiet = mtime
             return False
 
         work = new + stale
         upto = max(c.seq for c in work)
         scope = [c for c in chapters if c.seq <= upto]
+        ahead = scope + [c for c in chapters if c.seq > upto][:LOOKAHEAD]
         span = f"{label(new[0])} to {label(new[-1])}" if new else f"{len(stale)} chapter(s) to redo"
 
         ex = make_stage("extract", cfg, self.store)
-        self.run(ex, ex.pending(scope), backend, f"Finding names and terms ({span})")
+        self.run(ex, ex.pending(ahead), backend, f"Finding names and terms (up to {label(ahead[-1])})")
         self.decide(cfg, backend)
         sm = make_stage("summarize", cfg, self.store)
         self.run(sm, sm.pending(scope), backend, f"Summarizing ({span})")
         tr = make_stage("translate", cfg, self.store)   # sees the newly decided terms
         self.run(tr, tr.pending(work), backend, f"Translating {span}")
+        self.write_warnings(chapters)
         self.publish(project, cfg, force=False)
         return True
 
@@ -249,9 +270,23 @@ class Run:
         if stats.decided:
             self.log(f"{stats.decided} new glossary entr{'y' if stats.decided == 1 else 'ies'}")
 
+    def write_warnings(self, chapters) -> None:
+        """What the checks still flagged in each translated chapter, for the page."""
+        done = self.store.outputs("translate")
+        found = []
+        for c in chapters:
+            if c.seq in done:
+                data = json.loads(done[c.seq]["data"])
+                if data.get("warnings"):
+                    found.append({"seq": c.seq, "label": label(c), "title": c.title,
+                                  "warnings": data["warnings"], "retried": data.get("retried", False)})
+        projects.write_json(self.dir / "warnings.json", found)
+        self.set(warned=len(found), warnings=sum(len(f["warnings"]) for f in found))
+
     def count(self, chapters, done, pending, skip) -> None:
         stale = sum(1 for c in pending if c.seq in done)
-        failed = [{"seq": c.seq, "label": label(c)} for c in chapters if c.seq in skip]
+        failed = [{"seq": c.seq, "label": label(c), "error": self.status["errors"].get(f"translate:{c.seq}", "")}
+                  for c in chapters if c.seq in skip]
         self.set(chapters=len(chapters), translated=sum(1 for c in chapters if c.seq in done),
                  stale=stale, failed=failed)
 

@@ -67,7 +67,7 @@ def _view(project: dict) -> dict:
         **{k: project.get(k) for k in ("id", "book_id", "title", "created", "paused", "target", "model")},
         "status": {k: status.get(k) for k in (
             "state", "stage", "detail", "error", "waiting_until", "chapters", "translated", "stale",
-            "failed", "published", "published_count", "log", "updated")},
+            "failed", "published", "published_count", "log", "updated", "warned", "warnings")},
         "english": {"id": book_id, "rev": english.get("rev", 0)} if english else None,
         "pending_edits": edits,
     }
@@ -134,6 +134,12 @@ def delete(pid: str, user: str = Depends(require)):
     project["deleted"] = True   # the worker stops it and removes the folder
     projects.save(project)
     return _json({"ok": True})
+
+
+@router.get("/api/projects/{pid}/warnings")
+def warnings(pid: str, user: str = Depends(require)):
+    _own(pid, user)
+    return _json(projects.warnings(pid))
 
 
 @router.get("/api/projects/{pid}/glossary")

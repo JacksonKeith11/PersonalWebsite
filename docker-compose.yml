@@ -11,6 +11,10 @@ services:
         required: false
     volumes:
       - ./data:/app/data
+    # Listed so the deploy job's `docker compose up -d --build web tts` builds and starts the
+    # translator too.
+    depends_on:
+      - translator
 
   # Narrates uploaded books with Kokoro text-to-speech in the background.
   tts:
@@ -20,6 +24,19 @@ services:
     restart: unless-stopped
     environment:
       - TTS_VOICE=am_michael
+    volumes:
+      - ./data:/app/data
+
+  # Translates books in the library through Claude Code on the owner's Claude plan
+  # (app/translator/worker.py). The token comes from `claude setup-token` on the Mac.
+  translator:
+    build:
+      context: .
+      dockerfile: Dockerfile.translator
+    restart: unless-stopped
+    init: true   # so a redeploy's stop signal ends the worker (and a running claude) at once
+    environment:
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN:-}
     volumes:
       - ./data:/app/data
 

@@ -31,6 +31,10 @@ Read this before changing `app/books/` or `app/static/books/`.
 - **Updating a book:** importing a story already in that reader's library updates the book in place
   ("Check for new chapters" in the ⋯ menu). Chapters it already has are copied from its EPUB.
   `rev` in `book.json` counts updates and versions every chapter, image and audio URL (`?v=<rev>`).
+- **Translations:** `/books/translate` (`app/translator/`, see `docs/translator.md`) turns a Chinese
+  book in the library into an English library book that grows as it's translated, through
+  `epub.save` and `epub.update` from another container. The library shows a "Translate" link only
+  to readers who also have the serials password.
 - **`worker.py`** runs in the `tts` container and narrates with Kokoro, in each book's chosen
   narrator (`store.voice`, default `am_michael`). It only
   narrates books with a `narrate` file (made by "Make audiobook", or by pressing listen). The order

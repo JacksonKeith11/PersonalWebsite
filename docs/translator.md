@@ -1,0 +1,89 @@
+# Translator: Chinese web novels into English, from the library
+
+Read this before changing `app/translator/`, `app/static/books/translate.*`, `Dockerfile.translator`,
+`tools/translator-check.py` or `tools/sync-translator.sh`.
+
+## What it does
+
+`/books/translate` starts, pauses and steers translations of books in the library, from a phone.
+The English book is an ordinary library book owned by the same reader, and it grows as chapters
+are done.
+
+- **The translator itself** is `lotmtl`, a package whose home is the separate repo
+  `JacksonKeith11/Webnovel-translator` (its README explains the pipeline: glossary extraction and
+  decisions, recaps, numbered paragraph-by-paragraph translation, checks and repairs, content keys
+  so only stale chapters are redone). It is copied into `app/translator/lotmtl/` by
+  `tools/sync-translator.sh <checkout>`, which records the upstream commit in `lotmtl/UPSTREAM`.
+  Change it in that repo, then sync; don't edit the copy here.
+- **`worker.py`** runs in the `translator` container (`python -m app.translator.worker`). It serves
+  projects oldest first, a chunk of ten new chapters at a time (`projects.CHUNK`): extract terms
+  from every chapter up to the chunk, decide new terms, summarize, translate the chunk plus up to ten
+  earlier chapters a glossary change made stale, then rebuild the English EPUB from every translated
+  chapter and `epub.save` it (first time) or `epub.update` it (after), which keeps the book's id,
+  reading position and the narration of unchanged chapters.
+- **On the plan:** requests go through Claude Code (`claude -p`, the `claude-code` backend) signed in
+  with `CLAUDE_CODE_OAUTH_TOKEN`, so they count against the owner's Claude plan, not an API bill.
+  On a usage limit the worker sleeps until the reset (plus a minute; 30 minutes if the message
+  doesn't say) and carries on. All projects wait together, since the limit is the account's.
+- **The page** (`routes.py`, `page.py`, `translate.js`) polls `/books/translate/api/state` every 5 s
+  while visible. Per project: progress, what the worker is doing, Pause/Resume, Read (the English
+  book), Try again (shown after failures, errors and during a limit wait, where it ends the wait),
+  settings (translate model, stop after chapter N, delete) and the glossary (search, change a
+  rendering, mark "not a term", add a term), plus the worker's recent log.
+- **Files:** `projects.py`'s docstring is the map of `data/translator/<id>/`. The web side writes only
+  `project.json` and `edits/`; the worker writes `status.json`, `glossary.json` and the SQLite store,
+  and `data/translator/worker.json` (a heartbeat every 30 s; the page says the service is down after
+  two minutes without one).
+
+## Design directives
+
+- **Only the worker opens a project's SQLite store.** The two containers share `data/` through a
+  bind mount; SQLite locking across them isn't something to rely on. Everything the page changes
+  goes through `project.json` or an edit file, and everything it shows comes from JSON the worker
+  writes.
+- **Gated twice.** Every chapter spends the owner's plan, so the page and API need the books
+  username *and* the serials password, and with `SERIALS_PASSWORD` unset the page is off for
+  everyone (unlike `auth.authorized`, which lets everyone in when it's unset). The library's
+  "Translate" link shows only to readers past both.
+- **Changes land between chapters.** Pause is checked before each chapter starts (`should_stop` in
+  `run_direct`), so the chapter in flight finishes (a minute or several). Glossary edits are applied
+  before each chunk and during waits, never mid-stage, since a prepared request already has the old
+  glossary in it.
+- **The library copy is rebuilt whole** each chunk. It costs a few seconds at full length (1,400
+  chapters: export 0.3 s, `epub.update` 3 s, the pending scan under a second), which is nothing
+  next to a chapter's model call.
+- **Tuned for Lord of the Mysteries.** The prompts' book brief describes it, and a book whose title
+  contains 诡秘之主 gets the seed glossary and the English title "Lord of the Mysteries". Any other
+  book is titled "<source title> (English)" and starts with an empty glossary; it works, with a
+  brief that describes the wrong book.
+
+## Gotchas
+
+- **Claude Code in the image** is the native binary from its npm package
+  (`@anthropic-ai/claude-code-linux-<arch>`), fetched with Python so the image needs no apt or
+  Node. It's pinned by `CLAUDE_CODE_VERSION` in `Dockerfile.translator` and doesn't update itself.
+- **The deploy job only names `web tts`.** `web` `depends_on: translator`, which is what makes
+  `docker compose up -d --build web tts` build and start it too. Removing that dependency would
+  leave the translator on its old image forever.
+- **`init: true`** on the service lets a redeploy's SIGTERM stop the worker at once; Python as PID 1
+  would ignore it and wait out the 10 s kill timeout. A chapter cut off by a redeploy is redone.
+- **Failures:** a chapter that fails a stage twice (a reply that can't be repaired, a refusal) is
+  skipped and listed on the page until Try again. A crash inside a project's step marks that project
+  "error" and skips it until its `project.json` changes, so one bad book can't stall the others.
+- **A missing or expired token** shows on the page as "Claude Code isn't signed in" (with a note when
+  `CLAUDE_CODE_OAUTH_TOKEN` is empty); the worker retries every 15 minutes or at Try again. Tokens
+  from `claude setup-token` last about a year.
+- **Deleting a translation** removes `data/translator/<id>/` (the worker does it, so it never yanks
+  a store out from under itself). The English book stays in the library.
+- **Glossary changes redo chapters.** The translate key includes the glossary entries a chapter
+  uses, so changing one sends every translated chapter using it back (and their recaps). On a long
+  book a common name's change can mean hundreds of chapters, ten per chunk alongside new ones.
+
+## Checks
+
+`python3 tools/translator-check.py` (in `check-all.sh`, a few seconds): an invented Chinese EPUB in a
+scratch library, a scripted model in place of Claude, the real routes and worker. It covers the
+gates, starting, the whole pipeline into the library, a glossary edit redoing exactly the chapters
+that use the term in the same library book, pausing, a stop chapter, a usage limit, a chapter
+skipped after two failures and Try again, deleting, and the page being off without a password.
+The real image: `docker build -f Dockerfile.translator .` then `docker run --rm <image> claude --version`.

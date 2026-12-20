@@ -1,0 +1,297 @@
+// The translator's page (/books/translate): start, pause and steer translations, and edit their
+// glossaries. The work runs in the translator service; this polls its state every few seconds.
+(() => {
+  "use strict";
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const API = "/books/translate/api";
+  const POLL = 5000;
+  const cards = new Map(); // project id -> {root, refs}
+  let models = {};
+  let timer;
+
+  function el(tag, props = {}, ...children) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children.filter((c) => c != null));
+    return node;
+  }
+
+  function notice(text, isError = false) {
+    const n = $("#notice");
+    n.hidden = !text;
+    n.textContent = text || "";
+    n.classList.toggle("err", isError);
+  }
+
+  async function call(path, method = "GET", body) {
+    const r = await fetch(API + path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+    if (r.status === 401) {
+      location.reload(); // signed out: the page shows the right login
+      throw new Error("Not signed in");
+    }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || `Request failed (${r.status})`);
+    return data;
+  }
+
+  const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  function when(t) {
+    const d = new Date(t * 1000);
+    const today = new Date().toDateString() === d.toDateString();
+    return today ? clock(t) : d.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+  }
+
+  function stateLine(p) {
+    const s = p.status;
+    if (p.paused) return s.state === "working" ? "Pausing after the current chapter…" : "Paused";
+    switch (s.state) {
+      case "working": return s.detail || "Working…";
+      case "waiting": return `Waiting for the plan's usage limit to reset, until about ${when(s.waiting_until)}`;
+      case "done": return p.target ? `Done up to chapter ${p.target}` : "Finished";
+      case "error": return `Stopped: ${s.error || "something went wrong"}`;
+      case "paused": return "Paused";
+      default: return "Starting…";
+    }
+  }
+
+  function modelSelect(value) {
+    const sel = el("select");
+    for (const [id, name] of Object.entries(models)) sel.append(el("option", { value: id, textContent: name, selected: id === value }));
+    return sel;
+  }
+
+  function build(p) {
+    const r = {};
+    r.title = el("h2");
+    r.bar = el("div", { className: "bar" }, el("i"));
+    r.count = el("p", { className: "count" });
+    r.state = el("p", { className: "state" });
+    r.pause = el("button", { className: "btn", type: "button" });
+    r.read = el("a", { className: "btn", textContent: "Read" });
+    r.retry = el("button", { className: "btn", type: "button", textContent: "Try again" });
+    r.failed = el("p", { className: "hint" });
+
+    r.pause.addEventListener("click", () => change(p.id, { paused: !r.paused }));
+    r.retry.addEventListener("click", () => change(p.id, { retry: true }, "Trying again"));
+
+    // Settings
+    r.model = modelSelect(p.model);
+    r.target = el("input", { type: "number", min: 1, inputmode: "numeric", placeholder: "whole book", value: p.target || "" });
+    const save = el("button", { className: "btn primary", type: "submit", textContent: "Save" });
+    const del = el("button", { className: "btn danger", type: "button", textContent: "Delete translation" });
+    const form = el("form", { className: "settings" },
+      el("label", {}, "Model ", r.model),
+      el("label", {}, "Stop after chapter ", r.target),
+      save);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      change(p.id, { model: r.model.value, target: r.target.value ? Number(r.target.value) : null }, "Saved");
+    });
+    del.addEventListener("click", async () => {
+      if (!confirm("Delete this translation's progress? The English book stays in your library.")) return;
+      try {
+        await call(`/projects/${p.id}`, "DELETE");
+        cards.get(p.id)?.root.remove();
+        cards.delete(p.id);
+        refresh();
+      } catch (err) {
+        notice(err.message, true);
+      }
+    });
+    const settings = el("details", {}, el("summary", { textContent: "Settings" }), form,
+      el("p", { className: "hint", textContent: "A new model applies to chapters not yet translated. Lighter models use less of the plan." }), del);
+
+    // Glossary
+    r.gloss = el("div", { className: "gloss" });
+    r.edits = el("p", { className: "hint" });
+    const glossary = el("details", {}, el("summary", { textContent: "Glossary" }), r.edits, r.gloss);
+    glossary.addEventListener("toggle", () => glossary.open && loadGlossary(p.id));
+
+    // Activity
+    r.log = el("ol", { className: "log" });
+    const activity = el("details", {}, el("summary", { textContent: "Activity" }), r.log);
+
+    const root = el("section", { className: "card project" },
+      r.title, r.bar, r.count, r.state,
+      el("div", { className: "actions" }, r.pause, r.read, r.retry),
+      r.failed, settings, glossary, activity);
+    $("#projects").append(root);
+    cards.set(p.id, { root, r, entries: [] });
+  }
+
+  function update(p) {
+    if (!cards.has(p.id)) build(p);
+    const { r } = cards.get(p.id);
+    const s = p.status;
+    r.paused = p.paused;
+    r.title.textContent = p.title;
+    const total = s.chapters || 0;
+    const done = s.translated || 0;
+    r.bar.firstChild.style.width = total ? `${(100 * done) / total}%` : "0";
+    r.count.textContent = total ? `${done} of ${total} chapters translated` + (s.stale ? ` · ${s.stale} to redo after glossary changes` : "") : "Reading the book…";
+    r.state.textContent = stateLine(p);
+    r.state.classList.toggle("err", s.state === "error" && !p.paused);
+    r.pause.textContent = p.paused ? "Resume" : "Pause";
+    r.read.hidden = !p.english;
+    if (p.english) r.read.href = `/books/read/${p.english.id}`;
+    const failed = s.failed || [];
+    r.retry.hidden = !(failed.length || s.state === "error" || s.state === "waiting");
+    r.retry.textContent = s.state === "waiting" ? "Try now" : "Try again";
+    r.failed.hidden = !failed.length;
+    r.failed.textContent = failed.length ? `Skipped after failing twice: ${failed.map((f) => f.label).join(", ")}.` : "";
+    r.edits.textContent = p.pending_edits ? `${p.pending_edits} glossary change(s) waiting; they apply before the next chapter starts.` : "Tap a term to change its English. Chapters using it are translated again.";
+    if (document.activeElement !== r.model) r.model.value = p.model;
+    if (document.activeElement !== r.target) r.target.value = p.target || "";
+
+    const lines = (s.log || []).slice().reverse();
+    r.log.replaceChildren(...lines.map(([t, msg]) => el("li", {}, el("time", { textContent: when(t) }), " ", msg)));
+  }
+
+  async function change(id, body, done) {
+    try {
+      update(await call(`/projects/${id}`, "POST", body));
+      if (done) notice(done);
+    } catch (err) {
+      notice(err.message, true);
+    }
+  }
+
+  // ------------------------------------------------------------------ glossary
+
+  async function loadGlossary(id) {
+    const card = cards.get(id);
+    try {
+      card.entries = await call(`/projects/${id}/glossary`);
+    } catch (err) {
+      notice(err.message, true);
+      return;
+    }
+    drawGlossary(id);
+  }
+
+  function drawGlossary(id) {
+    const { r, entries } = cards.get(id);
+    const search = el("input", { type: "search", placeholder: `Search ${entries.length} terms`, value: r.query || "" });
+    const list = el("ul");
+    const draw = () => {
+      r.query = search.value.trim().toLowerCase();
+      const q = r.query;
+      const hits = entries.filter((t) => !q || t.zh.includes(q) || t.en.toLowerCase().includes(q));
+      list.replaceChildren(...hits.slice(0, 150).map((t) => term(id, t)));
+      if (hits.length > 150) list.append(el("li", { className: "hint", textContent: `${hits.length - 150} more; search to narrow.` }));
+    };
+    search.addEventListener("input", draw);
+    const zh = el("input", { placeholder: "Chinese", required: true, lang: "zh" });
+    const en = el("input", { placeholder: "English", required: true });
+    const add = el("form", { className: "add-term" }, zh, en, el("button", { className: "btn", type: "submit", textContent: "Add" }));
+    add.addEventListener("submit", (e) => {
+      e.preventDefault();
+      edit(id, { zh: zh.value, en: en.value });
+      zh.value = en.value = "";
+    });
+    r.gloss.replaceChildren(search, list, add);
+    draw();
+  }
+
+  function term(id, t) {
+    const li = el("li", { className: "term" });
+    const show = () => {
+      const meta = [t.category, t.status === "confirmed" ? "set by you" : t.status === "seed" ? "starting list" : null, t.freq ? `×${t.freq}` : null];
+      li.replaceChildren(
+        el("button", { type: "button", className: "term-row" },
+          el("span", { className: "zh", lang: "zh", textContent: t.zh }),
+          el("span", { className: "en", textContent: t.en }),
+          el("small", { textContent: meta.filter(Boolean).join(" · ") + (t.note ? ` — ${t.note}` : "") })));
+      li.firstChild.addEventListener("click", open);
+    };
+    const open = () => {
+      const en = el("input", { value: t.en, required: true });
+      const note = el("input", { value: t.note || "", placeholder: "Note for the translator (optional)" });
+      const form = el("form", { className: "term-edit" },
+        el("span", { className: "zh", lang: "zh", textContent: t.zh }), en, note,
+        el("div", { className: "actions" },
+          el("button", { className: "btn primary", type: "submit", textContent: "Save" }),
+          el("button", { className: "btn", type: "button", textContent: "Not a term", onclick: () => edit(id, { zh: t.zh, reject: true }) }),
+          el("button", { className: "btn", type: "button", textContent: "Cancel", onclick: show })));
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        t.en = en.value.trim();
+        t.note = note.value.trim();
+        t.status = "confirmed";
+        edit(id, { zh: t.zh, en: t.en, note: t.note });
+        show();
+      });
+      li.replaceChildren(form);
+      en.focus();
+    };
+    show();
+    return li;
+  }
+
+  async function edit(id, body) {
+    try {
+      await call(`/projects/${id}/glossary`, "POST", body);
+      notice(body.reject ? `${body.zh} will no longer be treated as a term.` : `${body.zh} = ${body.en} saved.`);
+      if (body.reject) {
+        const card = cards.get(id);
+        card.entries = card.entries.filter((t) => t.zh !== body.zh);
+        drawGlossary(id);
+      }
+      refresh();
+    } catch (err) {
+      notice(err.message, true);
+    }
+  }
+
+  // ---------------------------------------------------------------- the page
+
+  async function refresh() {
+    clearTimeout(timer);
+    try {
+      const data = await call("/state");
+      models = data.models;
+      $("#worker-down").hidden = data.worker;
+      const live = new Set(data.projects.map((p) => p.id));
+      for (const [id, card] of cards) if (!live.has(id)) { card.root.remove(); cards.delete(id); }
+      data.projects.forEach(update);
+
+      const sel = $("#new-book");
+      const chosen = sel.value;
+      sel.replaceChildren(...data.books.map((b) => el("option", { value: b.id, textContent: b.title })));
+      if (chosen) sel.value = chosen;
+      if (!$("#new-model").options.length) {
+        $("#new-model").replaceChildren(...modelSelect().children);
+        $("#new-model").value = Object.keys(models)[0];
+      }
+      $("#new").hidden = !data.books.length;
+      $("#no-books").hidden = !!data.books.length || !!data.projects.length;
+    } catch (err) {
+      notice(err.message, true);
+    }
+    if (document.visibilityState === "visible") timer = setTimeout(refresh, POLL);
+  }
+
+  $("#new-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const target = $("#new-target").value;
+    try {
+      const p = await call("/projects", "POST", { book_id: $("#new-book").value });
+      if ($("#new-model").value !== p.model || target) {
+        await call(`/projects/${p.id}`, "POST", { model: $("#new-model").value, target: target ? Number(target) : null });
+      }
+      $("#new-target").value = "";
+      notice("Started. The first chapters take a few minutes; the English book then appears in your library.");
+      refresh();
+    } catch (err) {
+      notice(err.message, true);
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && refresh());
+  refresh();
+})();

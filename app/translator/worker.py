@@ -1,0 +1,390 @@
+"""Translation worker (the `translator` service). Run: python -m app.translator.worker
+
+Takes each running project through the translator a chunk of chapters at a time (extract terms,
+decide the new ones, summarize, translate, plus any earlier chapter a glossary change made stale),
+then rebuilds the English EPUB from every translated chapter and saves it into the owner's library,
+so the book there grows as the translation goes. Requests go through Claude Code on the owner's
+Claude plan (CLAUDE_CODE_OAUTH_TOKEN), so they count against the plan's usage limits: on a limit
+the worker sleeps until it resets and carries on.
+
+Only this process opens a project's SQLite store; the web side talks to it through files (see
+projects.py). Pausing, deleting and glossary edits are picked up between chapters.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import shutil
+import threading
+import time
+
+from app.books import epub
+from app.books import store as books
+
+from . import projects
+from .lotmtl.cli import SEED, load_tsv
+from .lotmtl.config import Config
+from .lotmtl.decide import decide
+from .lotmtl.epub_in import classify, read_epub
+from .lotmtl.export import write_epub
+from .lotmtl.llm import BackendSetupError, ClaudeCodeBackend, ModelError, UsageLimitError
+from .lotmtl.runner import DEFAULT_LIMIT_WAIT, run_direct
+from .lotmtl.stages import label, make_stage, recount_terms
+from .lotmtl.store import TERM_ACTIVE, Store, Term
+
+log = logging.getLogger("translator")
+
+CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
+HEARTBEAT = projects.ROOT / "worker.json"
+IDLE = 10            # seconds between looks when there's nothing to do
+SETUP_RETRY = 15 * 60
+MAX_ATTEMPTS = 2     # a chapter that fails this often at a stage is skipped until Retry
+EFFORT = {"extract": "low", "decide": "high", "summarize": "low", "translate": "medium"}
+LOTM = "诡秘之主"
+
+
+class Stop(Exception):
+    """The project was paused or deleted mid-step."""
+
+
+class Limit(Exception):
+    def __init__(self, reset_at: float | None):
+        self.reset_at = reset_at
+
+
+def english_title(project: dict) -> tuple[str, str]:
+    if LOTM in project["title"]:
+        return "Lord of the Mysteries", "Cuttlefish That Loves Diving"
+    return f"{project['title']} (English)", ""
+
+
+class Run:
+    """One project, with its store open while the worker lives."""
+
+    def __init__(self, pid: str):
+        self.id = pid
+        self.dir = projects.ROOT / pid
+        self.store = Store(str(self.dir / "lotm.sqlite"))
+        self.status = projects.status(pid) or {}
+        self.status.setdefault("log", [])
+        self.status.setdefault("attempts", {})
+
+    # ------------------------------------------------------------------ status
+
+    def set(self, **kw) -> None:
+        self.status.update(kw, updated=time.time())
+        projects.write_json(self.dir / "status.json", self.status)
+
+    def log(self, msg: str) -> None:
+        msg = msg.strip()
+        log.info("[%s] %s", self.id, msg)
+        self.status["log"] = (self.status["log"] + [[time.time(), msg]])[-40:]
+        self.set()
+
+    def project(self) -> dict | None:
+        return projects.load(self.id)
+
+    def should_stop(self) -> bool:
+        p = self.project()
+        return not p or p.get("paused")
+
+    def cfg(self, project: dict) -> Config:
+        title, author = english_title(project)
+        cfg = Config(root=str(self.dir), db="lotm.sqlite", title=title, author=author)
+        cfg.models["translate"] = project.get("model") if project.get("model") in projects.MODELS \
+            else next(iter(projects.MODELS))
+        cfg.effort = dict(EFFORT)
+        cfg.claude_bin, cfg.wait_on_limit, cfg.concurrency = CLAUDE_BIN, False, 1
+        return cfg
+
+    # ---------------------------------------------------------------- glossary
+
+    def apply_edits(self) -> None:
+        added = changed = False
+        for path, e in projects.pending_edits(self.id):
+            zh = str(e.get("zh", "")).strip()
+            en = str(e.get("en", "")).strip()
+            if zh and (e.get("reject") or en):
+                t = self.store.term(zh)
+                if t is None:
+                    t, added = Term(zh=zh, en=None, status="candidate"), True
+                if e.get("reject"):
+                    t.status, t.en = "rejected", None
+                    self.log(f"glossary: {zh} rejected")
+                else:
+                    if t.en and t.en != en and t.en not in (t.avoid or []):
+                        t.avoid = (t.avoid or []) + [t.en]   # the check then catches leftovers
+                    t.en, t.status = en, "confirmed"
+                    if "note" in e:
+                        t.note = str(e["note"]).strip()
+                    self.log(f"glossary: {zh} = {en}")
+                self.store.upsert_term(t)
+                changed = True
+            path.unlink(missing_ok=True)
+        if added:
+            recount_terms(self.store)
+        if changed or not (self.dir / "glossary.json").exists():
+            self.write_glossary()
+
+    def write_glossary(self) -> None:
+        terms = [t for t in self.store.terms(TERM_ACTIVE) if t.en]
+        terms.sort(key=lambda t: (-t.freq, t.zh))
+        projects.write_json(self.dir / "glossary.json", [
+            {"zh": t.zh, "en": t.en, "status": t.status, "category": t.category, "note": t.note,
+             "freq": t.freq, "review": t.review} for t in terms])
+
+    # -------------------------------------------------------------------- work
+
+    def ingest(self, project: dict) -> bool:
+        if self.store.chapters(kinds=("chapter", "extra", "note")):
+            return True
+        src = books.BOOKS_DIR / project["book_id"] / "book.epub"
+        if not src.exists():
+            self.set(state="error", error="The source book is no longer in the library.")
+            return False
+        chapters = classify(read_epub(str(src)))
+        if not any(c.kind == "chapter" for c in chapters):
+            self.set(state="error", error="No Chinese chapters found in the source book.")
+            return False
+        self.store.replace_chapters(chapters)
+        if LOTM in project["title"]:
+            n = load_tsv(self.store, SEED, default_status="seed")
+            self.log(f"loaded {n} starting glossary entries")
+        story = [c for c in chapters if c.kind != "note"]
+        self.log(f"read {len(story)} chapters from the source book")
+        self.write_glossary()
+        return True
+
+    def targets(self, project: dict) -> list:
+        target = project.get("target")
+        return [c for c in self.store.chapters()
+                if not target or (c.kind == "chapter" and c.gnum <= target)]
+
+    def skipped(self, stage: str) -> set[int]:
+        prefix = f"{stage}:"
+        return {int(k[len(prefix):]) for k, n in self.status["attempts"].items()
+                if k.startswith(prefix) and n >= MAX_ATTEMPTS}
+
+    def run(self, stage, chapters: list, backend, what: str) -> None:
+        skip = self.skipped(stage.name)
+        chapters = [c for c in chapters if c.seq not in skip]
+        if not chapters:
+            return
+        self.set(state="working", stage=stage.name, detail=what, error="", waiting_until=None)
+        stats = run_direct(stage, chapters, backend, log=self.log, wait_on_limit=False,
+                           should_stop=self.should_stop)
+        if stats.stopped.startswith("usage limit"):
+            raise Limit(stats.reset_at)
+        if stats.stopped:
+            raise Stop()
+        if stats.failed:
+            still = {c.seq for c in stage.pending(chapters)}
+            for c in chapters:
+                if c.seq in still:
+                    key = f"{stage.name}:{c.seq}"
+                    self.status["attempts"][key] = self.status["attempts"].get(key, 0) + 1
+            self.set()
+
+    def step(self, backend) -> bool:
+        """Take the project one chunk further. Returns False when it has nothing to do."""
+        project = self.project()
+        if not project:
+            return False
+        self.apply_edits()
+        if project.get("paused"):
+            self.set(state="paused", detail="", waiting_until=None)
+            return False
+        if project.get("retry", 0) != self.status.get("retry_seen", 0):
+            self.status["attempts"] = {}
+            self.set(retry_seen=project.get("retry", 0), error="")
+        if not self.ingest(project):
+            return False
+
+        cfg = self.cfg(project)
+        chapters = self.targets(project)
+        tr = make_stage("translate", cfg, self.store)
+        done = self.store.outputs("translate")
+        skip = self.skipped("translate")
+        pending = [c for c in tr.pending(chapters) if c.seq not in skip]
+        new = [c for c in pending if c.seq not in done][:projects.CHUNK]
+        stale = [c for c in pending if c.seq in done][:projects.CHUNK]
+        self.count(chapters, done, pending, skip)
+        if not new and not stale:
+            self.publish(project, cfg, force=False)
+            self.set(state="done", stage="", detail="", waiting_until=None)
+            return False
+
+        work = new + stale
+        upto = max(c.seq for c in work)
+        scope = [c for c in chapters if c.seq <= upto]
+        span = f"{label(new[0])} to {label(new[-1])}" if new else f"{len(stale)} chapter(s) to redo"
+
+        ex = make_stage("extract", cfg, self.store)
+        self.run(ex, ex.pending(scope), backend, f"Finding names and terms ({span})")
+        self.decide(cfg, backend)
+        sm = make_stage("summarize", cfg, self.store)
+        self.run(sm, sm.pending(scope), backend, f"Summarizing ({span})")
+        tr = make_stage("translate", cfg, self.store)   # sees the newly decided terms
+        self.run(tr, tr.pending(work), backend, f"Translating {span}")
+        self.publish(project, cfg, force=False)
+        return True
+
+    def decide(self, cfg: Config, backend) -> None:
+        if self.should_stop():
+            raise Stop()
+        waiting = [t for t in self.store.terms(["candidate"]) if t.freq >= 2]
+        if not waiting:
+            return
+        self.set(state="working", stage="decide", detail=f"Choosing English for {len(waiting)} new term(s)")
+        try:
+            stats = decide(cfg, self.store, backend, log=self.log)
+        except UsageLimitError as e:
+            raise Limit(e.reset_at)
+        except ModelError as e:
+            self.log(f"glossary decisions failed: {e}")   # tried again next chunk
+            return
+        finally:
+            self.write_glossary()
+        if stats.decided:
+            self.log(f"{stats.decided} new glossary entr{'y' if stats.decided == 1 else 'ies'}")
+
+    def count(self, chapters, done, pending, skip) -> None:
+        stale = sum(1 for c in pending if c.seq in done)
+        failed = [{"seq": c.seq, "label": label(c)} for c in chapters if c.seq in skip]
+        self.set(chapters=len(chapters), translated=sum(1 for c in chapters if c.seq in done),
+                 stale=stale, failed=failed)
+
+    def publish(self, project: dict, cfg: Config, force: bool) -> None:
+        """Rebuild the English EPUB and put it in the owner's library, if anything changed."""
+        done = self.store.outputs("translate")
+        everything = self.store.chapters()
+        seqs = [c.seq for c in everything if c.seq in done]
+        if not seqs:
+            return
+        terms = sorted((t.zh, t.en or "", t.note) for t in self.store.terms(TERM_ACTIVE))
+        total = len(self.targets(project))
+        sig = hashlib.sha256(repr(([(s, done[s]["key"]) for s in seqs], terms, total)).encode()).hexdigest()
+        book_id = self.status.get("book_id")
+        alive = book_id and books.book_dir(book_id)
+        if alive and sig == self.status.get("published_sig") and not force:
+            return
+        title = cfg.title if len(seqs) >= len(everything) else \
+            f"{cfg.title} (translated {len(seqs)} of {len(everything)})"
+        path = self.dir / ".english.epub"
+        write_epub(self.store, str(path), seqs, title=title, author=cfg.author)
+        data = path.read_bytes()
+        path.unlink(missing_ok=True)
+        if not (alive and epub.update(book_id, data)):
+            book_id = epub.save(data, project["owner"])
+        self.set(book_id=book_id, published=time.time(), published_count=len(seqs), published_sig=sig)
+        self.log(f"library copy updated: {len(seqs)} chapter(s)")
+
+
+class Worker:
+    def __init__(self, backend):
+        self.backend = backend
+        self.runs: dict[str, Run] = {}
+        self.broken: dict[str, int] = {}   # project -> project.json mtime when it last crashed
+
+    def run_for(self, pid: str) -> Run:
+        if pid not in self.runs:
+            self.runs[pid] = Run(pid)
+        return self.runs[pid]
+
+    def clean_up(self) -> None:
+        """Remove deleted projects. Their English books stay in the library."""
+        if not projects.ROOT.exists():
+            return
+        for path in projects.ROOT.iterdir():
+            p = projects.ID_RE.match(path.name) and projects.read_json(path / "project.json")
+            if p and p.get("deleted"):
+                run = self.runs.pop(path.name, None)
+                if run:
+                    run.store.conn.close()
+                shutil.rmtree(path, ignore_errors=True)
+                log.info("removed project %s", path.name)
+
+    def signature(self) -> tuple:
+        """Changes when the page changes any project (pause, resume, retry, a new project)."""
+        if not projects.ROOT.exists():
+            return ()
+        return tuple(sorted((p.name, (p / "project.json").stat().st_mtime_ns)
+                            for p in projects.ROOT.iterdir() if (p / "project.json").exists()))
+
+    def once(self) -> bool:
+        """One step of the oldest project with work. Returns False if there was none."""
+        self.clean_up()
+        for project in projects.all_projects():
+            pid = project["id"]
+            mtime = (projects.ROOT / pid / "project.json").stat().st_mtime_ns
+            if self.broken.get(pid) == mtime:
+                continue   # skipped until the page changes it (Retry, say)
+            run = self.run_for(pid)
+            try:
+                if run.step(self.backend):
+                    return True
+            except Stop:
+                return True   # the next pass shows it paused, or removes it
+            except (Limit, BackendSetupError):
+                raise
+            except Exception as e:
+                log.exception("project %s failed", pid)
+                self.broken[pid] = mtime
+                run.set(state="error", error=f"{type(e).__name__}: {e}", waiting_until=None)
+        return False
+
+    def wait(self, until: float, state: str, error: str = "") -> None:
+        """Sleep until `until`, keeping the page's view current. A change on the page (Retry,
+        say) ends the wait early."""
+        start = self.signature()
+        while time.time() < until:
+            for project in projects.all_projects():
+                run = self.run_for(project["id"])
+                run.apply_edits()
+                if project.get("paused"):
+                    run.set(state="paused", waiting_until=None)
+                elif run.status.get("state") != state or run.status.get("waiting_until") != until:
+                    run.set(state=state, waiting_until=until, error=error)
+            time.sleep(IDLE)
+            if self.signature() != start:
+                return
+
+    def forever(self) -> None:
+        while True:
+            try:
+                if not self.once():
+                    time.sleep(IDLE)
+            except Limit as e:
+                until = (e.reset_at or time.time() + DEFAULT_LIMIT_WAIT) + 60
+                log.info("usage limit; waiting until %s", time.strftime("%H:%M", time.localtime(until)))
+                self.wait(until, "waiting")
+            except BackendSetupError as e:
+                msg = str(e)
+                if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+                    msg += " (CLAUDE_CODE_OAUTH_TOKEN isn't set in .env on the server)"
+                log.error("Claude Code isn't usable: %s", msg)
+                self.wait(time.time() + SETUP_RETRY, "error", msg)
+            except Exception:
+                log.exception("translator step failed")
+                time.sleep(60)
+
+
+def heartbeat() -> None:
+    while True:
+        try:
+            projects.ROOT.mkdir(parents=True, exist_ok=True)
+            projects.write_json(HEARTBEAT, {"heartbeat": time.time()})
+        except OSError:
+            log.exception("couldn't write the heartbeat")
+        time.sleep(30)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    threading.Thread(target=heartbeat, name="heartbeat", daemon=True).start()
+    Worker(ClaudeCodeBackend(CLAUDE_BIN, timeout=1800)).forever()
+
+
+if __name__ == "__main__":
+    main()

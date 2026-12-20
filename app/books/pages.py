@@ -1,7 +1,7 @@
 import json
 from html import escape
 
-ASSET_VERSION = 31
+ASSET_VERSION = 32
 STYLE = "/static/style.css?v=10"
 # What the pages load from this site, kept by the service worker (sw.js) so they open offline.
 SHELL = [
@@ -79,7 +79,8 @@ def login(next_path: str = "/books", failed: bool = False) -> str:
 """
 
 
-def library(user: str) -> str:
+def library(user: str, translate: bool = False) -> str:
+    translate_link = '<a class="btn add" href="/books/translate">Translate</a>' if translate else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -97,6 +98,7 @@ def library(user: str) -> str:
       <h1 class="page-title">Library</h1>
       <span class="who">{escape(user)} · <a id="switch-user" href="/books/logout">Switch user</a></span>
       <button id="link-toggle" class="btn add" type="button" aria-expanded="false">Add from link</button>
+      {translate_link}
       <label class="btn add">Add book<input id="file" type="file" accept=".epub,application/epub+zip" multiple hidden></label>
     </div>
     <div id="link-panel" hidden>

@@ -1,0 +1,24 @@
+# Book translator (app/translator/worker.py): runs Claude Code (`claude -p`) on the owner's Claude plan.
+FROM python:3.12-slim
+
+# Claude Code's native binary, taken from its npm package for this machine's architecture, so no
+# Node is needed. Bump the version to update it; it doesn't update itself in here.
+ARG CLAUDE_CODE_VERSION=2.1.353
+RUN python -c "import io, os, platform, tarfile, urllib.request; \
+arch = {'x86_64': 'x64', 'aarch64': 'arm64'}[platform.machine()]; \
+v = os.environ['CLAUDE_CODE_VERSION']; \
+url = f'https://registry.npmjs.org/@anthropic-ai/claude-code-linux-{arch}/-/claude-code-linux-{arch}-{v}.tgz'; \
+pkg = tarfile.open(fileobj=io.BytesIO(urllib.request.urlopen(url).read())); \
+open('/usr/local/bin/claude', 'wb').write(pkg.extractfile('package/claude').read()); \
+os.chmod('/usr/local/bin/claude', 0o755)"
+ENV DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1
+
+WORKDIR /app
+COPY requirements-translator.txt .
+RUN pip install --no-cache-dir -r requirements-translator.txt
+
+COPY app/__init__.py ./app/__init__.py
+COPY app/books ./app/books
+COPY app/translator ./app/translator
+
+CMD ["python", "-m", "app.translator.worker"]

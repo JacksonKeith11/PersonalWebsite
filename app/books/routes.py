@@ -76,7 +76,9 @@ def library(request: Request):
     user = current_user(request)
     if not user:
         return _login("/books")
-    return HTMLResponse(pages.library(user), headers=auth.PRIVATE_HEADERS)
+    # The translator spends the owner's Claude plan, so its link shows only past the password too.
+    translate = bool(auth.PASSWORD) and auth.authorized(request)
+    return HTMLResponse(pages.library(user, translate), headers=auth.PRIVATE_HEADERS)
 
 
 @router.get("/receive")

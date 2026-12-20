@@ -25,6 +25,7 @@ from .books import epub
 from .books import routes as books_routes
 from .serials import page as serials_page
 from .serials import scheduler
+from .translator import routes as translator_routes
 
 STATIC_DIR = Path(__file__).parent / "static"
 # Unlisted path for the serial updates page; it is only served when this is set.
@@ -139,4 +140,6 @@ app.include_router(punchline_routes.router)
 app.include_router(gamerelay_routes.router)
 
 # Books are behind a username rather than the password; see app/books/routes.py.
+# The translator (under /books/translate) needs both; see app/translator/routes.py.
+app.include_router(translator_routes.router)
 app.include_router(books_routes.router)

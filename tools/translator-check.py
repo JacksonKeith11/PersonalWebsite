@@ -1,0 +1,272 @@
+"""Checks the book translator (app/translator) end to end, with a scripted model in place of Claude.
+
+    python3 tools/translator-check.py
+
+A small invented Chinese EPUB goes into a scratch library; a translation is started through the
+page's API, and the worker takes it through every stage and publishes the English book into the
+library. Then: the page's gates, pausing, a glossary edit that sends chapters back to be redone (and
+updates the same library book), a stop chapter, a usage limit, a chapter that can't be translated,
+and deleting. No network and no real model; the scratch folders are removed afterwards.
+"""
+
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+scratch = Path(tempfile.mkdtemp(prefix="translator-check-"))
+os.environ.update(BOOKS_DIR=str(scratch / "books"), TRANSLATOR_DIR=str(scratch / "translator"),
+                  SERIALS_PASSWORD="check-password")
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import auth  # noqa: E402
+from app.books import epub as books_epub  # noqa: E402
+from app.books import routes as books_routes  # noqa: E402
+from app.books import store as books  # noqa: E402
+from app.translator import projects, worker  # noqa: E402
+from app.translator import routes as translator_routes  # noqa: E402
+from app.translator.lotmtl import prompts  # noqa: E402
+from app.translator.lotmtl.llm import FakeBackend, UsageLimitError  # noqa: E402
+
+failures = 0
+
+
+def check(ok, what):
+    global failures
+    print(("ok    " if ok else "FAIL  ") + what)
+    if not ok:
+        failures += 1
+
+
+# ------------------------------------------------------------------ the book (invented text)
+
+DOCS = [
+    ("part1.xhtml", "<h1>--=[ 第一部 灯匠 ]=--</h1>"),
+    ("c1.xhtml", "<h2>第1章　雨夜</h2><p>雨下了一整夜。</p><p>艾伦.格雷站在窗前，望着灰港的街灯。</p>"
+                 "<p>“守灯会的人来了。”他低声说。</p>"),
+    ("c2.xhtml", "<h2>第2章　来客</h2><p>敲门声响起。</p><p>格雷打开门，门外站着一位守灯会的老人。</p>"),
+    ("c3.xhtml", "<h2>第3章　夜行</h2><p>艾伦跟着老人走进灰港的雾里。</p>"),
+    ("c4.xhtml", "<h2>第4章　灯塔</h2><p>守灯会的灯塔在海边。</p><p>艾伦.格雷抬头望去。</p>"),
+    ("c5.xhtml", "<h2>第5章　终章</h2><p>故事结束了。</p>"),
+]
+
+
+def make_epub() -> bytes:
+    path = scratch / "source.epub"
+    manifest = "".join(f'<item id="d{i}" href="Text/{n}" media-type="application/xhtml+xml"/>'
+                       for i, (n, _) in enumerate(DOCS))
+    spine = "".join(f'<itemref idref="d{i}"/>' for i in range(len(DOCS)))
+    opf = ('<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+           '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>测试书</dc:title>'
+           '<dc:language>zh</dc:language></metadata>'
+           f'<manifest>{manifest}</manifest><spine>{spine}</spine></package>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml",
+                   '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                   '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>')
+        z.writestr("OEBPS/content.opf", opf)
+        for name, body in DOCS:
+            z.writestr(f"OEBPS/Text/{name}", '<?xml version="1.0" encoding="utf-8"?>'
+                       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>测试书</title></head>'
+                       f'<body>{body}</body></html>')
+    return path.read_bytes()
+
+
+# ------------------------------------------------------------------ a scripted model
+
+WORDS = {"艾伦": "Allen", "格雷": "Gray", "灰港": "Ashport", "守灯会": "Lamplighters"}
+calls = {"n": 0, "translate": 0, "limit_at": None, "broken": set()}
+
+
+def handler(req):
+    calls["n"] += 1
+    calls["translate"] += req.system == prompts.TRANSLATE_SYSTEM
+    if calls["limit_at"] is not None and calls["n"] >= calls["limit_at"]:
+        calls["limit_at"] = None
+        raise UsageLimitError("usage limit reached", 1.0)
+    if req.system == prompts.EXTRACT_SYSTEM:
+        found = [zh for zh in ("艾伦.格雷", "灰港", "守灯会", "艾伦", "格雷") if zh in req.user]
+        return json.dumps({"terms": [{"zh": zh, "category": "person", "gloss": "g"} for zh in found]})
+    if req.system == prompts.DECIDE_SYSTEM:
+        zhs = re.findall(r"^- (\S+)  \(occurs", req.user, re.M)
+        out = []
+        for zh in zhs:
+            en = " ".join(WORDS[p] for p in re.split(r"[.]", zh) if p in WORDS) or WORDS.get(zh, "")
+            out.append({"zh": zh, "is_term": bool(en), "category": "person", "reasoning": "r",
+                        "alternatives": [], "en": en, "note": "", "review": 0})
+        return json.dumps({"decisions": out})
+    if req.system == prompts.SUMMARIZE_SYSTEM:
+        return "A short recap."
+    glossary = dict(re.findall(r"^(\S+) = ([^—\n]+?)(?:  —.*)?$", req.user, re.M))
+    if req.system == prompts.REPAIR_SYSTEM:
+        body = req.user.split("SOURCE PARAGRAPHS TO TRANSLATE AGAIN:\n", 1)[1].split("\n\n", 1)[0]
+    else:
+        body = req.user.split("CHAPTER (numbered paragraphs, [0] is the title):\n", 1)[1]
+    lines = []
+    for line in body.splitlines():
+        m = re.match(r"\[(\d+)\] (.*)", line)
+        if not m:
+            continue
+        n, text = m.groups()
+        if any(b in text for b in calls["broken"]):
+            return "[0] nothing useful"
+        names = [glossary.get(zh, en) for zh, en in WORDS.items() if zh in text]
+        lines.append(f"[{n}] English paragraph {n}" + (f" with {', '.join(names)}" if names else ""))
+    return "\n".join(lines)
+
+
+backend = FakeBackend(handler)
+
+
+def drain(w, limit=50):
+    """Steps until the worker has nothing left to do."""
+    for _ in range(limit):
+        if not w.once():
+            return True
+    return False
+
+
+try:
+    # A library with the source book in it
+    source_id = books_epub.save(make_epub(), "reader")
+    check(books.load_book(source_id)["title"] == "测试书", "the source book is in the library")
+
+    app = FastAPI()
+    app.include_router(translator_routes.router)
+    app.include_router(books_routes.router)
+    client = TestClient(app, base_url="https://testserver")
+
+    # The gates: a username, then the password
+    r = client.get("/books/translate")
+    check(r.status_code == 401 and "Username" in r.text, "no username: the library's login")
+    client.cookies.set("books_user", "reader")
+    r = client.get("/books/translate")
+    check(r.status_code == 401 and "password" in r.text.lower(), "no password: the password page")
+    check(client.get("/books/translate/api/state").status_code == 401, "the API refuses without the password")
+    check("/books/translate" not in client.get("/books").text, "the library hides the link without the password")
+    client.cookies.set(auth.COOKIE, auth.token())
+    r = client.get("/books/translate")
+    check(r.status_code == 200 and r.headers["cache-control"] == "no-store" and "noindex" in r.text,
+          "with both: the page, private and uncached")
+    check("/books/translate" in client.get("/books").text, "the library links to it")
+
+    state = client.get("/books/translate/api/state").json()
+    check([b["id"] for b in state["books"]] == [source_id] and not state["worker"],
+          "lists the reader's books, and says the worker is down")
+
+    # Start
+    r = client.post("/books/translate/api/projects", json={"book_id": source_id})
+    check(r.status_code == 201, "starts a translation")
+    pid = r.json()["id"]
+    check(client.post("/books/translate/api/projects", json={"book_id": source_id}).status_code == 409,
+          "won't start a second one of the same book")
+    other = TestClient(app, base_url="https://testserver",
+                       cookies={"books_user": "someone", auth.COOKIE: auth.token()})
+    check(other.post("/books/translate/api/projects", json={"book_id": source_id}).status_code == 404,
+          "someone else can't translate the reader's book")
+    check(other.post(f"/books/translate/api/projects/{pid}", json={"paused": True}).status_code == 404,
+          "or touch the reader's translation")
+
+    # The worker takes it all the way
+    w = worker.Worker(backend)
+    check(drain(w), "the worker runs out of work")
+    status = projects.status(pid)
+    check(status.get("state") == "done" and status.get("translated") == 5 and status.get("chapters") == 5,
+          f"all five chapters translated (state {status.get('state')}, {status.get('translated')})")
+    english_id = status.get("book_id")
+    book = english_id and books.load_book(english_id)
+    check(bool(book) and book["owner"] == "reader", "the English book is in the reader's library")
+    check(book and book["title"] == "测试书 (English)", f"titled after the source ({book and book['title']})")
+    text = " ".join(" ".join(json.loads((books.BOOKS_DIR / english_id / "chapters" / f"{i}.json").read_text()))
+                    for i in range(len(book["chapters"])))
+    check("Allen Gray" in text and "Ashport" in text and not re.search(r"[\u4e00-\u9fff]{3}", text.split("Glossary")[0]),
+          "its chapters are English, with the glossary's names")
+    glossary = projects.glossary(pid)
+    check({"艾伦.格雷", "灰港", "守灯会"} <= {t["zh"] for t in glossary}, "the page's glossary is written")
+    state = client.get("/books/translate/api/state").json()
+    check(state["worker"] is False or state["worker"] is True, "state reports the worker")
+    view = state["projects"][0]
+    check(view["english"]["id"] == english_id and state["books"] == [],
+          "the page links the English book, and offers neither book for a new translation")
+
+    # A glossary edit sends the chapters using the term back, and updates the same book
+    rev = book["rev"]
+    r = client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "灰港", "en": "Greyhaven"})
+    check(r.status_code == 200 and r.json()["pending_edits"] == 1, "a glossary change is queued")
+    check(client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "", "en": "x"}).status_code == 400,
+          "an empty term is refused")
+    before = calls["translate"]
+    check(drain(w), "the worker redoes the affected chapters")
+    book = books.load_book(english_id)
+    text = " ".join(" ".join(json.loads((books.BOOKS_DIR / english_id / "chapters" / f"{i}.json").read_text()))
+                    for i in range(len(book["chapters"])))
+    check("Greyhaven" in text and "Ashport" not in text.split("Glossary")[0], "the new rendering is used")
+    check(book["rev"] > rev and projects.status(pid)["book_id"] == english_id, "in the same library book, updated")
+    check(calls["translate"] - before == 2, f"only the two chapters naming it were redone ({calls['translate'] - before})")
+    check(not projects.pending_edits(pid), "the edit queue is emptied")
+
+    # Pause, and a stop chapter
+    client.post(f"/books/translate/api/projects/{pid}", json={"paused": True})
+    client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "守灯会", "en": "Lamp Guild"})
+    before = calls["n"]
+    check(not w.once() and calls["n"] == before, "paused: no requests")
+    check(projects.status(pid)["state"] == "paused" and not projects.pending_edits(pid),
+          "paused, with glossary edits still taken in")
+    r = client.post(f"/books/translate/api/projects/{pid}", json={"paused": False, "target": 2, "model": "claude-haiku-5-5"})
+    check(r.status_code == 200 and r.json()["target"] == 2, "resumes with a stop chapter and a lighter model")
+    check(client.post(f"/books/translate/api/projects/{pid}", json={"model": "gpt"}).status_code == 400,
+          "an unknown model is refused")
+    drain(w)
+    status = projects.status(pid)
+    check(status["chapters"] == 2 and status["state"] == "done",
+          f"only chapters up to the stop chapter count ({status['chapters']})")
+
+    # A usage limit: the worker reports it, then waits
+    client.post(f"/books/translate/api/projects/{pid}", json={"target": None})
+    client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "艾伦", "en": "Alan"})
+    calls["limit_at"] = calls["n"] + 2
+    try:
+        drain(w)
+        check(False, "a usage limit stops the step")
+    except worker.Limit as e:
+        check(e.reset_at == 1.0, "a usage limit stops the step, with the reset time")
+    check(drain(w), "and the next pass carries on")
+
+    # A chapter that can't be translated is skipped after two tries, until Try again
+    calls["broken"] = {"故事结束了"}
+    client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "终章", "en": "Finale"})
+    with books.BOOKS_DIR.joinpath(english_id, "book.json").open() as f:
+        rev = json.load(f)["rev"]
+    drain(w)
+    status = projects.status(pid)
+    check([f["label"] for f in status["failed"]] == ["Chapter 5"] and status["state"] == "done",
+          f"a broken chapter is skipped after two tries ({status['failed']})")
+    calls["broken"] = set()
+    client.post(f"/books/translate/api/projects/{pid}", json={"retry": True})
+    drain(w)
+    check(not projects.status(pid)["failed"], "Try again clears it, and it's done")
+
+    # Deleting keeps the English book
+    check(client.delete(f"/books/translate/api/projects/{pid}").status_code == 200, "deletes")
+    w.once()
+    check(not (projects.ROOT / pid).exists() and books.load_book(english_id),
+          "the worker removes the project; the English book stays")
+    check(client.get("/books/translate/api/state").json()["projects"] == [], "the page no longer lists it")
+
+    # Without a password set on the server the page is off for everyone
+    auth.PASSWORD = ""
+    check(client.get("/books/translate").status_code == 403 and
+          client.get("/books/translate/api/state").status_code == 401, "no SERIALS_PASSWORD: switched off")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+print("all translator checks passed" if not failures else f"{failures} translator check(s) failed")
+sys.exit(1 if failures else 0)

@@ -45,6 +45,11 @@ Dockerfiles, `docker-compose.yml`, or anything about how the site is served.
   - `tts`: the Kokoro narrator, built from `Dockerfile.tts`. It only gets `app/__init__.py` and
     `app/books`, so the worker may import only from there and the stdlib, numpy, lameenc and
     kokoro_onnx.
+  - `translator`: the book translator's worker, built from `Dockerfile.translator` (Claude Code's
+    native binary plus `app/__init__.py`, `app/books` and `app/translator`; see `docs/translator.md`).
+    The deploy command doesn't name it: `web` `depends_on` it, which makes the deploy build and
+    start it too. It gets one secret, `CLAUDE_CODE_OAUTH_TOKEN`, through `environment:`, not the
+    whole `.env`.
   - `tunnel`: cloudflared, under the `tunnel` profile. The deploy job doesn't rebuild it.
 - Both host jobs live outside the repo, in `~/.local/bin` with launchd agents in
   `~/Library/LaunchAgents` and logs in `~/Library/Logs`, so merged code can't change what runs on the

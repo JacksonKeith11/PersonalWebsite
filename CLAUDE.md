@@ -22,6 +22,10 @@ Changes that need someone at the Mac (say so in the commit message and to the us
   XenForo "What's New" threadmarks for SpaceBattles, Sufficient Velocity, Questionable Questing)
 - `app/books/` and `app/static/books/`: EPUB library, reader, story importer and Kokoro narration
   at `/books`, behind a username
+- `app/translator/` and `app/static/books/translate.*`: the Chinese-to-English book translator at
+  `/books/translate` (username and serials password), a worker in its own container that runs
+  Claude Code on the owner's Claude plan and publishes the English book into the library as it
+  grows; `app/translator/lotmtl/` is a copy of the Webnovel-translator repo's package
 - `app/static/games/threefold/`: Roguelike Tactics (formerly Threefold Path, hence the folder names), a Phaser tactics
   roguelike at `/games/roguelike-tactics`
 - `app/arena/` and `app/static/games/arena/`: Frag Arena, a multiplayer Quake-style shooter (three.js client,
@@ -53,7 +57,7 @@ Changes that need someone at the Mac (say so in the commit message and to the us
   the menu and lobby Scramble, Holdfast, Overlords and Punchline share
 - `tools/`: dev scripts (the tactics game's headless autoplay test, `threefold-art/`, the Python that draws its
   sprites, `song-guesser-check.js`, which checks Song Guesser's arrangements, and `song-guesser-midi/`, which
-  turns MIDI transcriptions into Song Guesser choruses, `arena-*`, Frag Arena's checks, `brawl-*`, Board Brawl's, and `saltbound-*` plus `saltbound-art/`, Saltbound's; `kingfall-*` plus `kingfall-art/`, Kingfall's; `relay-*`, Sketch Relay's; `scramble-*`, Scramble's; `holdfast-*`, Holdfast's; `overlords-*` plus `overlords-art/`, Overlords'; `punchline-*`, Punchline's; `gamerelay-check.py`, the game relay's; `check-all.sh`, every fast check, and
+  turns MIDI transcriptions into Song Guesser choruses, `arena-*`, Frag Arena's checks, `brawl-*`, Board Brawl's, and `saltbound-*` plus `saltbound-art/`, Saltbound's; `kingfall-*` plus `kingfall-art/`, Kingfall's; `relay-*`, Sketch Relay's; `scramble-*`, Scramble's; `holdfast-*`, Holdfast's; `overlords-*` plus `overlords-art/`, Overlords'; `punchline-*`, Punchline's; `gamerelay-check.py`, the game relay's; `translator-check.py` and `sync-translator.sh`, the translator's; `check-all.sh`, every fast check, and
   `bump-version.py`, the cache versions)
 - `data/`: runtime data (SQLite, books, audio); gitignored
 
@@ -67,6 +71,7 @@ up front. Read the matching one before you change something in that area:
 | `app/main.py`, `app/auth.py`, `app/rooms.py`, `games/shared/` (`net.js`, `lobby.js`, `lobby.css`), public pages, `style.css`, the nav bar, Dockerfiles, compose, deploy, `tools/check-all.sh`, `tools/bump-version.py` | `docs/site.md` |
 | `app/serials/` | `docs/serials.md` |
 | `app/books/`, `app/static/books/` | `docs/books.md` |
+| `app/translator/`, `app/static/books/translate.*`, `Dockerfile.translator`, `tools/translator-check.py`, `tools/sync-translator.sh` | `docs/translator.md` |
 | `app/static/games/threefold/`, `tools/threefold-autoplay.js`, `tools/threefold-art/` | `docs/game.md` |
 | `app/static/games/song-guesser/`, `tools/song-guesser-check.js`, `tools/song-guesser-midi/` | `docs/song-guesser.md` |
 | `app/arena/`, `app/static/games/arena/`, `tools/arena-*` | `docs/arena.md` |

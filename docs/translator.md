@@ -66,6 +66,14 @@ are done.
   twice within minutes. Extracting thirty chapters ahead costs nothing extra (each chapter is still
   extracted once), but the first chunk waits for about forty extractions before its first
   translation.
+- **Renderings count in any grammatical form.** The term check (`lotmtl.glossary.rendering_pattern`)
+  lets each word of a rendering be inflected (Beyonders, pence, a Nighthawk for Nighthawks, lost
+  control), numbers be spelled out (Sequence Seven) and words be hyphenated. Before this, nearly
+  every warning on the first 30 chapters was a plural, and each cost a repair request. For a word
+  no rule covers, a term's "Also accept" list (`accept` in the store, edited on the page) adds other
+  forms. Neither is part of a translation's key, so changing them translates nothing again: the
+  worker recomputes the saved warnings instead (`Run.recheck`, run when `CHECK_VERSION` or the
+  glossary changes, with no model calls).
 - **Warnings are kept chapters.** A chapter is saved when only soft problems remain after one repair
   (a glossary rendering not found, an avoided rendering used); hard ones (missing, duplicate or
   empty paragraphs, Chinese left in) fail it. A reply with a paragraph number past the end gets one

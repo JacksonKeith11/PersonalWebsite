@@ -56,6 +56,8 @@
 .translate .term .zh { font-weight: 600; }
 .translate .term-edit { display: grid; gap: 8px; padding: 10px 0; }
 .translate .term-edit .actions { margin-top: 0; }
+.translate .term-edit label { display: flex; flex-direction: column; align-items: stretch; gap: 2px; margin: 0; font-size: 0.85rem; color: var(--muted); }
+.translate .term-edit label input { flex: none; width: 100%; }
 .translate .add-term { display: flex; gap: 8px; margin-top: 12px; }
 .translate .add-term input { flex: 1; }
 .translate .failed { margin-top: 10px; color: #a33; font-size: 0.9rem; }

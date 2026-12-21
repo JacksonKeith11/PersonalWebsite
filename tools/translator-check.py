@@ -221,6 +221,22 @@ try:
     check(not w.once() and projects.status(pid)["updated"] == updated and calls["n"] == before,
           "a finished translation isn't rescanned until something changes")
 
+    # Accepting another form of a rendering redoes the warnings, without the model
+    count = lambda found: sum(len(c["warnings"]) for c in found)  # noqa: E731
+    flagged = [c for c in warned if any("艾伦.格雷" in x for x in c["warnings"])]
+    r = client.post(f"/books/translate/api/projects/{pid}/glossary",
+                    json={"zh": "艾伦.格雷", "en": "Allen Gray", "accept": ["Allen, Gray"]})
+    check(r.status_code == 200 and flagged, "accepting another form of a flagged name is queued")
+    drain(w)
+    after = client.get(f"/books/translate/api/projects/{pid}/warnings").json()
+    check(not any("艾伦.格雷" in x for c in after for x in c["warnings"]) and count(after) < count(warned)
+          and calls["n"] == before, f"its warnings go, with no requests ({count(warned)} -> {count(after)})")
+    check(next(t for t in projects.glossary(pid) if t["zh"] == "艾伦.格雷")["accept"] == ["Allen, Gray"],
+          "the page's glossary shows the accepted form")
+    check(client.post(f"/books/translate/api/projects/{pid}/glossary",
+                      json={"zh": "灰港", "en": "Ashport", "accept": ["x" * 61]}).status_code == 400,
+          "an overlong accepted form is refused")
+
     # A glossary edit sends the chapters using the term back, and updates the same book
     rev = book["rev"]
     r = client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "灰港", "en": "Greyhaven"})

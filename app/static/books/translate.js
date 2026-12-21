@@ -116,7 +116,7 @@
     r.warnSummary = el("summary", { textContent: "Warnings" });
     r.warnList = el("div", { className: "warnings" });
     r.warnings = el("details", {}, r.warnSummary,
-      el("p", { className: "hint", textContent: "Problems the checks still found after one repair, such as a glossary name not used. The chapters were kept; change the glossary or check the wording in the reader. [0] is the title, [1] the first paragraph." }),
+      el("p", { className: "hint", textContent: "Problems the checks still found after one repair, such as a glossary name not used in any form. The chapters were kept. If a different word is right there, add it to the term's \"Also accept\" in the glossary; otherwise check the wording in the reader. [0] is the title, [1] the first paragraph." }),
       r.warnList);
     r.warnings.addEventListener("toggle", () => r.warnings.open && loadWarnings(p.id));
 
@@ -233,7 +233,7 @@
   function term(id, t) {
     const li = el("li", { className: "term" });
     const show = () => {
-      const meta = [t.category, t.status === "confirmed" ? "set by you" : t.status === "seed" ? "starting list" : null, t.freq ? `×${t.freq}` : null];
+      const meta = [t.category, t.status === "confirmed" ? "set by you" : t.status === "seed" ? "starting list" : null, t.freq ? `×${t.freq}` : null, t.accept?.length ? `also: ${t.accept.join(", ")}` : null];
       li.replaceChildren(
         el("button", { type: "button", className: "term-row" },
           el("span", { className: "zh", lang: "zh", textContent: t.zh }),
@@ -244,8 +244,11 @@
     const open = () => {
       const en = el("input", { value: t.en, required: true });
       const note = el("input", { value: t.note || "", placeholder: "Note for the translator (optional)" });
+      const accept = el("input", { value: (t.accept || []).join(", "), placeholder: "Also accept, e.g. pence (optional)" });
       const form = el("form", { className: "term-edit" },
-        el("span", { className: "zh", lang: "zh", textContent: t.zh }), en, note,
+        el("span", { className: "zh", lang: "zh", textContent: t.zh }),
+        el("label", {}, "English", en), el("label", {}, "Note", note), el("label", {}, "Also accept", accept),
+        el("small", { className: "hint", textContent: "Plurals and other grammatical forms already count. Also accept: other words the check should count as this one, separated by commas." }),
         el("div", { className: "actions" },
           el("button", { className: "btn primary", type: "submit", textContent: "Save" }),
           el("button", { className: "btn", type: "button", textContent: "Not a term", onclick: () => edit(id, { zh: t.zh, reject: true }) }),
@@ -255,7 +258,8 @@
         t.en = en.value.trim();
         t.note = note.value.trim();
         t.status = "confirmed";
-        edit(id, { zh: t.zh, en: t.en, note: t.note });
+        t.accept = accept.value.split(",").map((a) => a.trim()).filter(Boolean);
+        edit(id, { zh: t.zh, en: t.en, note: t.note, accept: t.accept });
         show();
       });
       li.replaceChildren(form);

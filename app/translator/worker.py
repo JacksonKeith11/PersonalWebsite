@@ -31,8 +31,9 @@ from .lotmtl.epub_in import classify, read_epub
 from .lotmtl.export import write_epub
 from .lotmtl.llm import BackendSetupError, ClaudeCodeBackend, ModelError, UsageLimitError
 from .lotmtl.runner import DEFAULT_LIMIT_WAIT, run_direct
-from .lotmtl.stages import label, make_stage, recount_terms
+from .lotmtl.stages import label, make_stage, recheck_warnings, recount_terms
 from .lotmtl.store import TERM_ACTIVE, Store, Term
+from .lotmtl.validate import CHECK_VERSION
 
 log = logging.getLogger("translator")
 
@@ -113,7 +114,7 @@ class Run:
         for path, e in projects.pending_edits(self.id):
             zh = str(e.get("zh", "")).strip()
             en = str(e.get("en", "")).strip()
-            if zh and (e.get("reject") or en):
+            if zh and (e.get("reject") or en or "accept" in e):
                 t = self.store.term(zh)
                 if t is None:
                     t, added = Term(zh=zh, en=None, status="candidate"), True
@@ -121,12 +122,18 @@ class Run:
                     t.status, t.en = "rejected", None
                     self.log(f"glossary: {zh} rejected")
                 else:
-                    if t.en and t.en != en and t.en not in (t.avoid or []):
-                        t.avoid = (t.avoid or []) + [t.en]   # the check then catches leftovers
-                    t.en, t.status = en, "confirmed"
+                    if en and en != t.en:
+                        if t.en and t.en not in (t.avoid or []):
+                            t.avoid = (t.avoid or []) + [t.en]   # the check then catches leftovers
+                        t.en = en
+                    if t.en:
+                        t.status = "confirmed"
                     if "note" in e:
                         t.note = str(e["note"]).strip()
-                    self.log(f"glossary: {zh} = {en}")
+                    if "accept" in e:
+                        t.accept = [str(a).strip() for a in e["accept"] if str(a).strip()]
+                    self.log(f"glossary: {zh} = {t.en}"
+                             + (f" (also accepted: {', '.join(t.accept)})" if t.accept else ""))
                 self.store.upsert_term(t)
                 changed = True
             path.unlink(missing_ok=True)
@@ -143,7 +150,7 @@ class Run:
         terms.sort(key=lambda t: (-t.freq, t.zh))
         projects.write_json(self.dir / "glossary.json", [
             {"zh": t.zh, "en": t.en, "status": t.status, "category": t.category, "note": t.note,
-             "freq": t.freq, "review": t.review} for t in terms])
+             "freq": t.freq, "review": t.review, "accept": t.accept or []} for t in terms])
 
     # -------------------------------------------------------------------- work
 
@@ -217,6 +224,7 @@ class Run:
             self.set(retry_seen=project.get("retry", 0), error="")
         if not self.ingest(project):
             return False
+        self.recheck()
 
         cfg = self.cfg(project)
         chapters = self.targets(project)
@@ -269,6 +277,18 @@ class Run:
             self.write_glossary()
         if stats.decided:
             self.log(f"{stats.decided} new glossary entr{'y' if stats.decided == 1 else 'ies'}")
+
+    def recheck(self) -> None:
+        """Recompute saved warnings when the checks or the glossary changed since they were
+        made (accepting a form, say). No model calls, and nothing is translated again."""
+        terms = sorted((t.zh, t.en or "", t.status, tuple(t.accept or [])) for t in self.store.terms(TERM_ACTIVE))
+        sig = hashlib.sha256(repr((CHECK_VERSION, terms)).encode()).hexdigest()
+        if sig == self.status.get("checked_with"):
+            return
+        n = recheck_warnings(self.store)
+        if n:
+            self.log(f"warnings rechecked: {n} chapter(s) changed")
+        self.set(checked_with=sig)
 
     def write_warnings(self, chapters) -> None:
         """What the checks still flagged in each translated chapter, for the page."""

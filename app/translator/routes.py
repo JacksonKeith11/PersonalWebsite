@@ -162,6 +162,17 @@ async def edit_glossary(pid: str, request: Request, user: str = Depends(require)
         edit = {"zh": zh, "en": en}
         if "note" in body:
             edit["note"] = str(body["note"]).strip()[:300]
+        if "accept" in body:
+            # Other forms the check counts as this rendering (pence for penny).
+            accept = body["accept"]
+            if isinstance(accept, str):
+                accept = accept.split(",")
+            if not isinstance(accept, list):
+                raise HTTPException(400, "Accepted forms should be a list")
+            accept = [str(a).strip() for a in accept if str(a).strip()]
+            if len(accept) > 10 or any(len(a) > 60 for a in accept):
+                raise HTTPException(400, "Up to ten accepted forms, each up to 60 characters")
+            edit["accept"] = accept
     else:
         raise HTTPException(400, "The English is missing")
     projects.add_edit(pid, edit)

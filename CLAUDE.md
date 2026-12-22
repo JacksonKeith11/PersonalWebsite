@@ -101,14 +101,17 @@ When a change alters how an area works or turns up a new gotcha, update its doc 
 - Cloudflare caches static files: when changing CSS/JS, bump its `?v=` with
   `python3 tools/bump-version.py <folder or file>` (a game's folder, `app/static/books`, or
   `app/static/style.css`); it updates every link together.
-- Run `tools/check-all.sh` before pushing: the fast checks for every area, in about seven and a half minutes.
+- Before pushing, run the checks for what you changed, not the rest: `tools/check-all.sh translator` (or
+  `kingfall`, `sketch-relay`..., several at once) runs the general checks and those areas', in seconds for
+  most. Run it with no names (everything, about seven and a half minutes) only when a change touches code
+  the areas share: `app/main.py`, `app/auth.py`, `app/rooms.py`, `games/shared/`, or `requirements.txt`.
 - Don't run long scripts (the Saltbound simulator, browser audits) when existing numbers answer the
   question. For a question, answer first from what's known (the area doc's latest numbers, earlier
   output, `python3 tools/saltbound-sim.py --last`), say how old it is, and offer a fresh run. When a
   run is needed, use the smallest that settles it (about two minutes), say how long before starting,
   run it in the background, and never queue several big batches at once.
 - When building many changes in one batch, run the big balance test once, at the end. While
-  iterating, use small spot tests only (`tools/check-all.sh`, `python3 tools/saltbound-sim.py 40
+  iterating, use small spot tests only (`tools/check-all.sh saltbound`, `python3 tools/saltbound-sim.py 40
   normal --fast`, about 15 s, whose tally shows what happened, or a scratch script on two or three
   seeds). Full-bot batches are only for changes that directly affect game balance. If the end result needs a tuning pass, change
   everything you mean to change first, then test once; don't run a big batch per adjustment.

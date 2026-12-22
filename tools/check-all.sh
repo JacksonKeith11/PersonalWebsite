@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
-# The fast checks, before a push (every push to main goes live). About seven and a half minutes.
-#     tools/check-all.sh
+# The fast checks, before a push (every push to main goes live).
+#     tools/check-all.sh translator        the general checks and the named areas': seconds for most
+#     tools/check-all.sh kingfall sketch-relay
+#     tools/check-all.sh                   everything, about seven and a half minutes: for code the areas share
+# An area is the part of a check's name before the colon, in lower case with dashes for spaces.
 # The other games' browser smoke tests need a running server and aren't included: see each area's doc.
 # Kingfall's, Sketch Relay's, Scramble's, Holdfast's, Overlords' and Punchline's start their own server, and are skipped where Playwright isn't installed.
 set -u
 cd "$(dirname "$0")/.."
 fail=0
+wanted=" $* "
+ran=" "
 run() {
   local name="$1"; shift
-  local out
+  local out area
+  if [ "$wanted" != "  " ] && [ "$name" != "${name%%:*}" ]; then
+    area=$(echo "${name%%:*}" | tr 'A-Z ' 'a-z-')
+    case "$wanted" in *" $area "*) ran="$ran$area " ;; *) return ;; esac
+  fi
   if out=$("$@" 2>&1); then
     echo "ok    $name"
   elif [ $? -eq 77 ]; then   # the check can't run on this machine (no headless browser)
@@ -47,4 +56,7 @@ run "Game relay: rooms and routing"  python3 tools/gamerelay-check.py
 run "Translator: pipeline, library"  python3 tools/translator-check.py
 run "Overlords: in two browsers"     node tools/overlords-smoke.js --serve
 run "Overlords: on a phone"         node tools/overlords-phone.js --serve
+for area in "$@"; do
+  case "$ran" in *" $area "*) ;; *) echo "FAIL  no checks for an area called '$area'"; fail=1 ;; esac
+done
 exit $fail

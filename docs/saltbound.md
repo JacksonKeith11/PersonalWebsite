@@ -2184,7 +2184,7 @@ clock anywhere: the run changes only when someone acts.
 
 ## Testing
 
-- `tools/check-all.sh` runs every fast check in the repo (about a minute); run it before pushing.
+- `tools/check-all.sh saltbound` runs the general checks and Saltbound's; run it before pushing.
 - **On Windows**, run the Python tools with `PYTHONUTF8=1` (the default code page can't read
   `rules.js`), use `python` rather than `python3`, and cap a long batch's workers (`--jobs=12`):
   the dev PC once powered off under a sustained all-core simulator batch.

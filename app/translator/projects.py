@@ -58,9 +58,17 @@ def folder(pid: str) -> Path | None:
     return path if (path / "project.json").exists() else None
 
 
+def _defaults(project: dict | None) -> dict | None:
+    """Translations begun before the polish existed get it, and the meaning check with it, as new
+    ones do. Once the page has saved either switch, project.json says which are on."""
+    if project and "polish" not in project:
+        project["polish"] = project["review"] = True
+    return project
+
+
 def load(pid: str) -> dict | None:
     path = folder(pid)
-    project = path and read_json(path / "project.json")
+    project = _defaults(path and read_json(path / "project.json"))
     return project if project and not project.get("deleted") else None
 
 
@@ -74,7 +82,7 @@ def create(owner: str, book_id: str, title: str) -> dict:
     project = {
         "id": pid, "owner": owner, "book_id": book_id, "title": title, "created": time.time(),
         "paused": False, "deleted": False, "target": None, "model": next(iter(MODELS)), "retry": 0,
-        "review": False,
+        "polish": True, "review": True,
     }
     save(project)
     return project
@@ -86,7 +94,7 @@ def all_projects(owner: str | None = None) -> list[dict]:
         return []
     found = []
     for path in ROOT.iterdir():
-        project = ID_RE.match(path.name) and read_json(path / "project.json")
+        project = _defaults(ID_RE.match(path.name) and read_json(path / "project.json"))
         if project and not project.get("deleted") and owner in (None, project.get("owner")):
             found.append(project)
     return sorted(found, key=lambda p: p["created"])

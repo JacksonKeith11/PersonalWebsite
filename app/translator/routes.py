@@ -64,7 +64,7 @@ def _view(project: dict) -> dict:
     book_id = status.get("book_id")
     english = book_id and books.load_book(book_id)
     return {
-        **{k: project.get(k) for k in ("id", "book_id", "title", "created", "paused", "target", "model", "review")},
+        **{k: project.get(k) for k in ("id", "book_id", "title", "created", "paused", "target", "model", "polish", "review")},
         "status": {k: status.get(k) for k in (
             "state", "stage", "detail", "error", "waiting_until", "chapters", "translated", "stale",
             "failed", "published", "published_count", "log", "updated", "warned", "warnings",
@@ -123,8 +123,9 @@ async def change(pid: str, request: Request, user: str = Depends(require)):
         if body["model"] not in projects.MODELS:
             raise HTTPException(400, "Unknown model")
         project["model"] = body["model"]
-    if "review" in body:
-        project["review"] = bool(body["review"])
+    for switch in ("polish", "review"):
+        if switch in body:
+            project[switch] = bool(body[switch])
     if body.get("retry"):
         project["retry"] = project.get("retry", 0) + 1
     projects.save(project)

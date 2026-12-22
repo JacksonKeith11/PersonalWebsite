@@ -106,7 +106,7 @@ class Run:
         cfg.models["translate"] = project.get("model") if project.get("model") in projects.MODELS \
             else next(iter(projects.MODELS))
         cfg.effort = dict(EFFORT)
-        cfg.review = bool(project.get("review"))
+        cfg.polish, cfg.review = bool(project["polish"]), bool(project["review"])
         cfg.claude_bin, cfg.wait_on_limit, cfg.concurrency = CLAUDE_BIN, False, 1
         return cfg
 

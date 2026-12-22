@@ -84,7 +84,7 @@ def make_epub() -> bytes:
 # ------------------------------------------------------------------ a scripted model
 
 WORDS = {"艾伦": "Allen", "格雷": "Gray", "灰港": "Ashport", "守灯会": "Lamplighters"}
-calls = {"n": 0, "translate": 0, "review": 0, "contextual": set(), "limit_at": None, "broken": set(), "stray": set()}
+calls = {"n": 0, "translate": 0, "review": 0, "polish": 0, "contextual": set(), "limit_at": None, "broken": set(), "stray": set()}
 
 
 def handler(req):
@@ -95,6 +95,9 @@ def handler(req):
         raise UsageLimitError("usage limit reached", 1.0)
     if req.system == prompts.CONTEXTUAL_SYSTEM:
         return json.dumps({"contextual": sorted(calls["contextual"])})
+    if req.system == prompts.POLISH_SYSTEM:
+        calls["polish"] += 1
+        return "none"
     if req.system == prompts.REVIEW_SYSTEM:
         calls["review"] += 1
         return "none"
@@ -111,7 +114,7 @@ def handler(req):
                         "review": 0})
         return json.dumps({"decisions": out})
     if req.system == prompts.SUMMARIZE_SYSTEM:
-        return "A short recap."
+        return "RECAP\nA short recap.\nPEOPLE\n- Allen Gray | learns: the lamp is out"
     glossary = dict(re.findall(r"^(\S+) = ([^—\n]+?)(?:  —.*)?$", req.user, re.M))
     if req.system == prompts.REPAIR_SYSTEM:
         body = req.user.split("SOURCE PARAGRAPHS TO TRANSLATE AGAIN:\n", 1)[1].split("\n\n", 1)[0]
@@ -278,8 +281,11 @@ try:
     with run.store.tx() as c:
         c.execute("UPDATE terms SET version='' WHERE zh='守灯会'")
         c.execute("UPDATE outputs SET key='old' WHERE stage='translate'")   # as a new prompt does
+    begun = projects.read_json(projects.ROOT / pid / "project.json")
+    del begun["polish"]
+    projects.save({**begun, "review": False})
     calls["contextual"], run.quiet, before = {"守灯会"}, None, calls["translate"]
-    client.post(f"/books/translate/api/projects/{pid}", json={"review": True})
+    client.post(f"/books/translate/api/projects/{pid}", json={"retry": True})
     check(run.store.term("守灯会").status == "decided" and drain(w)
           and calls["translate"] - before == 5, "an older project is taken up again, every chapter")
     check(run.store.chapter(seq["终章"]).paras[2].startswith("□"), "its source text is mended")
@@ -287,15 +293,19 @@ try:
     check(entry["contextual"], "its terms that are also ordinary words are marked")
 
     # The page can set or clear that mark, which redoes the chapters using the term
-    before, reviews = calls["translate"], calls["review"]
+    saved = client.get("/books/translate/api/state").json()["projects"][0]
+    check(saved["polish"] and saved["review"], "it gets the polish and the meaning check, as a new one does")
+    before, reviews, polishes = calls["translate"], calls["review"], calls["polish"]
     client.post(f"/books/translate/api/projects/{pid}/glossary",
                 json={"zh": "守灯会", "en": "Lamplighters", "contextual": False})
     drain(w)
     entry = next(t for t in projects.glossary(pid) if t["zh"] == "守灯会")
     check(not entry["contextual"] and calls["translate"] > before, "the page clears the mark")
-    check(calls["review"] - reviews == calls["translate"] - before,
-          "with the meaning check on, each chapter translated is checked once")
-    client.post(f"/books/translate/api/projects/{pid}", json={"review": False})
+    check(calls["review"] - reviews == calls["polish"] - polishes == calls["translate"] - before,
+          "each chapter translated is polished and checked for meaning once")
+    r = client.post(f"/books/translate/api/projects/{pid}", json={"polish": False, "review": False}).json()
+    cfg = run.cfg(projects.load(pid))
+    check(not (r["polish"] or r["review"] or cfg.polish or cfg.review), "the page can switch both off, and they stay off")
 
     # Pause, and a stop chapter
     client.post(f"/books/translate/api/projects/{pid}", json={"paused": True})

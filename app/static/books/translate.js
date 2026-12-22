@@ -82,17 +82,19 @@
     // Settings
     r.model = modelSelect(p.model);
     r.target = el("input", { type: "number", min: 1, inputmode: "numeric", placeholder: "whole book", value: p.target || "" });
+    r.polish = el("input", { type: "checkbox", checked: !!p.polish });
     r.review = el("input", { type: "checkbox", checked: !!p.review });
     const save = el("button", { className: "btn primary", type: "submit", textContent: "Save" });
     const del = el("button", { className: "btn danger", type: "button", textContent: "Delete translation" });
     const form = el("form", { className: "settings" },
       el("label", {}, "Model ", r.model),
       el("label", {}, "Stop after chapter ", r.target),
+      el("label", { className: "check" }, r.polish, " Polish the English"),
       el("label", { className: "check" }, r.review, " Check each chapter's meaning"),
       save);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      change(p.id, { model: r.model.value, target: r.target.value ? Number(r.target.value) : null, review: r.review.checked }, "Saved");
+      change(p.id, { model: r.model.value, target: r.target.value ? Number(r.target.value) : null, polish: r.polish.checked, review: r.review.checked }, "Saved");
     });
     del.addEventListener("click", async () => {
       if (!confirm("Delete this translation's progress? The English book stays in your library.")) return;
@@ -107,7 +109,7 @@
     });
     const settings = el("details", {}, el("summary", { textContent: "Settings" }), form,
       el("p", { className: "hint", textContent: "Changing the model also redoes the chapters already translated. Lighter models use less of the plan." }),
-      el("p", { className: "hint", textContent: "Checking the meaning compares each new chapter with the Chinese once it's done and redoes any sentence that says something else. It adds one or two requests per chapter, so it uses more of the plan." }), del);
+      el("p", { className: "hint", textContent: "Polishing edits each new chapter to read like a novel. Checking the meaning then compares it with the Chinese and redoes any sentence that says something else, so leave it on if you polish. Together they add two or three requests per chapter. Changes here apply to chapters translated from now on." }), del);
 
     // Glossary
     r.gloss = el("div", { className: "gloss" });
@@ -170,6 +172,7 @@
     const shared = s.glossary_notes || [];
     r.sharedBox.hidden = !shared.length;
     r.shared.replaceChildren(...shared.map((t) => el("li", { textContent: t })));
+    if (document.activeElement !== r.polish) r.polish.checked = !!p.polish;
     if (document.activeElement !== r.review) r.review.checked = !!p.review;
     if (document.activeElement !== r.target) r.target.value = p.target || "";
 

@@ -65,9 +65,14 @@ are done.
   the reader set. So a correction for everyone's *Lord of the Mysteries* goes in
   `lotmtl/seeds/lotm-seed.tsv`. A new `TRANSLATE_VERSION` or a changed term does the rest: the
   chapters become stale and are redone, ten per chunk alongside new ones, in book order.
-- **The meaning check is opt-in** (`review` in `project.json`), since it adds one or two requests a
-  chapter. It isn't in the translate key: switching it on redoes nothing, and applies to chapters
-  translated from then on.
+- **Each chapter is polished, then checked for meaning** (`polish` and `review` in `project.json`, both
+  on unless the page turns them off; `projects._defaults` turns them on for translations begun before
+  the polish existed). Together they add two or three requests a chapter. They aren't in the translate
+  key: switching one redoes nothing, and applies to chapters translated from then on. If the check
+  can't run, the polish is dropped, since nobody has compared it with the Chinese.
+- **Recaps carry notes on people** (how they speak, what they call others, what they learned), and
+  `lotmtl/cast.py` turns those of the chapters before one into its character sheet. No request of its
+  own; it only looks back, so it can't give away what's to come.
 
 ## Gotchas
 

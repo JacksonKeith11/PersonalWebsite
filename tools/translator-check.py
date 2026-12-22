@@ -4,9 +4,9 @@
 
 A small invented Chinese EPUB goes into a scratch library; a translation is started through the
 page's API, and the worker takes it through every stage and publishes the English book into the
-library. Then: the page's gates, pausing, a glossary edit that sends chapters back to be redone (and
-updates the same library book), a damaged source file, the meaning check, a stop chapter, a usage limit, a chapter that can't be translated,
-and deleting. No network and no real model; the scratch folders are removed afterwards.
+library. Then: the page's gates, pausing, a glossary edit that puts right the paragraphs it touches (and
+updates the same library book), a damaged source file, text wrongly left out, the meaning check, a stop
+chapter, a usage limit, an outage, a chapter that can't be translated, and deleting. No network and no real model; the scratch folders are removed afterwards.
 """
 
 import json
@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -33,7 +34,7 @@ from app.books import store as books  # noqa: E402
 from app.translator import projects, worker  # noqa: E402
 from app.translator import routes as translator_routes  # noqa: E402
 from app.translator.lotmtl import prompts, taste  # noqa: E402
-from app.translator.lotmtl.llm import FakeBackend, UsageLimitError  # noqa: E402
+from app.translator.lotmtl.llm import FakeBackend, UnreachableError, UsageLimitError  # noqa: E402
 
 failures = 0
 
@@ -84,13 +85,26 @@ def make_epub() -> bytes:
 # ------------------------------------------------------------------ a scripted model
 
 WORDS = {"艾伦": "Allen", "格雷": "Gray", "灰港": "Ashport", "守灯会": "Lamplighters"}
-calls = {"n": 0, "translate": 0, "review": 0, "polish": 0, "contextual": set(), "limit_at": None, "broken": set(), "stray": set(),
+calls = {"n": 0, "about": 0, "down": None, "translate": 0, "repair": 0, "review": 0, "polish": 0, "contextual": set(), "limit_at": None, "broken": set(), "stray": set(),
          "taste": [], "style": []}
 
 
+# The test book isn't Lord of the Mysteries, so every prompt has to come in the form for other books.
+ABOUT = "A mystery in a harbour town."
+PROMPTS = {prompts.for_book(getattr(prompts, k), "测试书", ABOUT): getattr(prompts, k)
+           for k in dir(prompts) if k.endswith("_SYSTEM")}
+
+
 def handler(req):
+    system = PROMPTS[req.system]
     calls["n"] += 1
-    calls["translate"] += req.system == prompts.TRANSLATE_SYSTEM
+    calls["translate"] += system == prompts.TRANSLATE_SYSTEM
+    calls["repair"] += system == prompts.REPAIR_SYSTEM
+    if calls["down"]:
+        raise calls["down"]
+    if system == prompts.ABOUT_SYSTEM:
+        calls["about"] += 1
+        return json.dumps({"about": ABOUT})
     if calls["limit_at"] is not None and calls["n"] >= calls["limit_at"]:
         calls["limit_at"] = None
         raise UsageLimitError("usage limit reached", 1.0)
@@ -99,20 +113,20 @@ def handler(req):
         names = ", ".join(re.findall(r"^\S+ = ([^—\n]+?)(?:  —.*)?$", req.user, re.M))   # so no repair is needed
         voice = next((k for k, how in taste.STYLES.items() if how in req.user), req.model)
         return "\n".join(f"[{n}] Paragraph {n} by {voice}, with {names}" for n in range(int(only[1]), int(only[2]) + 1))
-    if req.system == prompts.TRANSLATE_SYSTEM and "THE READER'S TASTE" in req.user:
+    if system == prompts.TRANSLATE_SYSTEM and "THE READER'S TASTE" in req.user:
         calls["style"].append(req.user)
-    if req.system == prompts.CONTEXTUAL_SYSTEM:
+    if system == prompts.CONTEXTUAL_SYSTEM:
         return json.dumps({"contextual": sorted(calls["contextual"])})
-    if req.system == prompts.POLISH_SYSTEM:
+    if system == prompts.POLISH_SYSTEM:
         calls["polish"] += 1
         return "none"
-    if req.system == prompts.REVIEW_SYSTEM:
+    if system == prompts.REVIEW_SYSTEM:
         calls["review"] += 1
-        return "none"
-    if req.system == prompts.EXTRACT_SYSTEM:
+        return json.dumps({"mistakes": []})
+    if system == prompts.EXTRACT_SYSTEM:
         found = [zh for zh in ("艾伦.格雷", "灰港", "守灯会", "艾伦", "格雷") if zh in req.user]
         return json.dumps({"terms": [{"zh": zh, "category": "person", "gloss": "g"} for zh in found]})
-    if req.system == prompts.DECIDE_SYSTEM:
+    if system == prompts.DECIDE_SYSTEM:
         zhs = re.findall(r"^- (\S+)  \(occurs", req.user, re.M)
         out = []
         for zh in zhs:
@@ -121,10 +135,10 @@ def handler(req):
                         "alternatives": [], "en": en, "contextual": False, "note": "a secret",
                         "review": 0})
         return json.dumps({"decisions": out})
-    if req.system == prompts.SUMMARIZE_SYSTEM:
+    if system == prompts.SUMMARIZE_SYSTEM:
         return "RECAP\nA short recap.\nPEOPLE\n- Allen Gray | learns: the lamp is out"
     glossary = dict(re.findall(r"^(\S+) = ([^—\n]+?)(?:  —.*)?$", req.user, re.M))
-    if req.system == prompts.REPAIR_SYSTEM:
+    if system == prompts.REPAIR_SYSTEM:
         body = req.user.split("SOURCE PARAGRAPHS TO TRANSLATE AGAIN:\n", 1)[1].split("\n\n", 1)[0]
     else:
         body = req.user.split("CHAPTER (numbered paragraphs, [0] is the title):\n", 1)[1]
@@ -142,13 +156,19 @@ def handler(req):
         names = [glossary.get(zh, en) for zh, en in WORDS.items() if zh in text]
         lines.append(f"[{n}] English paragraph {n}" + (f" with {', '.join(names)}" if names else ""))
     stray = {t for t in calls["stray"] if t in body}
-    if stray and req.system == prompts.TRANSLATE_SYSTEM:
+    if stray and system == prompts.TRANSLATE_SYSTEM:
         calls["stray"] -= stray   # once: a paragraph number past the end, as if one were split
         lines.append(f"[{len(lines)}] A stray extra line")
     return "\n".join(lines)
 
 
 backend = FakeBackend(handler)
+
+
+def redo(run, seq):
+    """Mark a translated chapter as made by an older translator, so all of it is done again."""
+    with run.store.tx() as c:
+        c.execute("UPDATE outputs SET key='old', made='' WHERE stage='translate' AND seq=?", (seq,))
 
 
 def drain(w, limit=50):
@@ -224,6 +244,7 @@ try:
     status = projects.status(pid)
     check(status.get("state") == "done" and status.get("translated") == 5 and status.get("chapters") == 5,
           f"all five chapters translated (state {status.get('state')}, {status.get('translated')})")
+    check(calls["about"] == 1, "a book that isn't Lord of the Mysteries is described to the model, once")
     english_id = status.get("book_id")
     book = english_id and books.load_book(english_id)
     check(bool(book) and book["owner"] == "reader", "the English book is in the reader's library")
@@ -271,20 +292,21 @@ try:
                       json={"zh": "灰港", "en": "Ashport", "accept": ["x" * 61]}).status_code == 400,
           "an overlong accepted form is refused")
 
-    # A glossary edit sends the chapters using the term back, and updates the same book
+    # A glossary edit puts right the paragraphs using the term, and updates the same book
     rev = book["rev"]
     r = client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "灰港", "en": "Greyhaven"})
     check(r.status_code == 200 and r.json()["pending_edits"] == 1, "a glossary change is queued")
     check(client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "", "en": "x"}).status_code == 400,
           "an empty term is refused")
-    before = calls["translate"]
-    check(drain(w), "the worker redoes the affected chapters")
+    before, repairs = calls["translate"], calls["repair"]
+    check(drain(w), "the worker puts right the affected chapters")
     book = books.load_book(english_id)
     text = " ".join(" ".join(json.loads((books.BOOKS_DIR / english_id / "chapters" / f"{i}.json").read_text()))
                     for i in range(len(book["chapters"])))
     check("Greyhaven" in text and "Ashport" not in text.split("Glossary")[0], "the new rendering is used")
     check(book["rev"] > rev and projects.status(pid)["book_id"] == english_id, "in the same library book, updated")
-    check(calls["translate"] - before == 2, f"only the two chapters naming it were redone ({calls['translate'] - before})")
+    check(calls["translate"] == before and calls["repair"] - repairs == 2,
+          f"with one request for each of the two chapters naming it ({calls['repair'] - repairs}), and none done again whole")
     check(not projects.pending_edits(pid), "the edit queue is emptied")
 
     # A project from before this version of the translator is brought up to date once
@@ -294,37 +316,46 @@ try:
     old.paras.insert(1, "请记住本书首发域名：。手机版阅读网址：")
     data = run.store.output_data("translate", old.seq)
     data["paras"].insert(2, "Remember this website!")
+    first = run.store.chapter(seq["雨夜"])
+    story = [f"第{n}盏灯亮了。" for n in range(1, 20)]
+    first.stripped = ["PS：求月票~"] + story   # what an older version took for the author's note
+    run.store.set_meta("notes", "")
     run.store.update_output_data("translate", old.seq, data)
     run.store.set_meta("cleaned", "")
-    run.store.replace_chapters([old if c.seq == old.seq else c
+    run.store.replace_chapters([{old.seq: old, first.seq: first}.get(c.seq, c)
                                 for c in run.store.chapters(kinds=("chapter", "extra", "note"))])
     with run.store.tx() as c:
         c.execute("UPDATE terms SET version='' WHERE zh='守灯会'")
-        c.execute("UPDATE outputs SET key='old' WHERE stage='translate'")   # as a new prompt does
+        c.execute("UPDATE outputs SET key='old', made='' WHERE stage='translate'")   # as a new prompt does
     begun = projects.read_json(projects.ROOT / pid / "project.json")
     del begun["polish"]
     projects.save({**begun, "review": False})
     calls["contextual"], run.quiet, before = {"守灯会"}, None, calls["translate"]
+    reviews, polishes = calls["review"], calls["polish"]
     client.post(f"/books/translate/api/projects/{pid}", json={"retry": True})
     check(run.store.term("守灯会").status == "decided" and drain(w)
           and calls["translate"] - before == 5, "an older project is taken up again, every chapter")
+    check(calls["review"] - reviews == calls["polish"] - polishes == 5,
+          "each chapter translated is polished and checked for meaning once")
+    check(run.store.chapter(first.seq).paras[-19:] == story and
+          len(run.store.output_data("translate", first.seq)["paras"]) == len(run.store.chapter(first.seq).paras) + 1,
+          "story it had left out as an author's note is put back and translated")
     check(run.store.chapter(seq["终章"]).paras[2].startswith("□"), "its source text is mended")
     check(len(run.store.chapter(seq["终章"]).paras) == 4 and "Remember this website!" not in
           run.store.output_data("translate", seq["终章"])["paras"], "and the adverts in it are taken out")
     entry = next(t for t in projects.glossary(pid) if t["zh"] == "守灯会")
     check(entry["contextual"], "its terms that are also ordinary words are marked")
 
-    # The page can set or clear that mark, which redoes the chapters using the term
+    # The page can set or clear that mark. The English has the title already, so nothing is asked
     saved = client.get("/books/translate/api/state").json()["projects"][0]
     check(saved["polish"] and saved["review"], "it gets the polish and the meaning check, as a new one does")
-    before, reviews, polishes = calls["translate"], calls["review"], calls["polish"]
+    before = calls["n"]
     client.post(f"/books/translate/api/projects/{pid}/glossary",
                 json={"zh": "守灯会", "en": "Lamplighters", "contextual": False})
     drain(w)
     entry = next(t for t in projects.glossary(pid) if t["zh"] == "守灯会")
-    check(not entry["contextual"] and calls["translate"] > before, "the page clears the mark")
-    check(calls["review"] - reviews == calls["polish"] - polishes == calls["translate"] - before,
-          "each chapter translated is polished and checked for meaning once")
+    check(not entry["contextual"] and calls["n"] == before and not projects.status(pid)["stale"],
+          "the page clears the mark, and chapters that already follow the glossary are left alone")
     r = client.post(f"/books/translate/api/projects/{pid}", json={"polish": False, "review": False}).json()
     cfg = run.cfg(projects.load(pid))
     check(not (r["polish"] or r["review"] or cfg.polish or cfg.review), "the page can switch both off, and they stay off")
@@ -376,7 +407,7 @@ try:
     check(client.post(api, json={"undo": pairs[0]["id"]}).status_code == 409, "and the picks are final")
     client.post(f"/books/translate/api/projects/{pid}", json={"paused": False})
     before, calls["style"] = calls["translate"], []
-    client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "终章", "en": "Ending"})
+    redo(run, seq["终章"])
     drain(w)
     check(calls["translate"] - before == 1 and len(calls["style"]) == 1 and "Because: less stiff" in calls["style"][0]
           and "Old pick" in calls["style"][0] and taste.LEAN["freer"] in calls["style"][0] and "opus" not in calls["style"][0].lower(), "the next chapter translated follows the picks; no other is redone")
@@ -410,12 +441,54 @@ try:
         drain(w)
         check(False, "a usage limit stops the step")
     except worker.Limit as e:
-        check(e.reset_at == 1.0, "a usage limit stops the step, with the reset time")
+        check(e.until == 61.0 and not e.error, "a usage limit stops the step, with the reset time")
     check(drain(w), "and the next pass carries on")
+
+    # No connection: the chapter waits, however often it's tried, and the page says why
+    redo(run, seq["来客"])
+    run.quiet = None
+    calls["down"] = UnreachableError("ECONNREFUSED")
+    lost = 0
+    for _ in range(worker.MAX_FAULTS + 2):
+        try:
+            w.once()
+        except worker.Limit as e:
+            lost += bool(e.error) and e.until > time.time() + 60
+    check(lost == worker.MAX_FAULTS + 2 and not run.status["attempts"], "an outage is never held against a chapter")
+    idle, worker.IDLE = worker.IDLE, 0.01
+    w.wait(time.time() + 0.05, "waiting", "ECONNREFUSED")
+    worker.IDLE = idle
+    view = client.get("/books/translate/api/state").json()["projects"][0]["status"]
+    check(view["state"] == "waiting" and view["error"] == "ECONNREFUSED", "the page can say it can't reach Claude")
+    calls["down"] = None
+    check(drain(w) and projects.status(pid)["state"] == "done" and not projects.status(pid)["failed"],
+          "and it carries on by itself")
+    # A fault at Claude's end that keeps meeting the same chapter is in the end that chapter's
+    redo(run, seq["来客"])
+    run.quiet, calls["down"] = None, UnreachableError("500", answered=True)
+    for _ in range(worker.MAX_FAULTS):
+        try:
+            w.once()
+        except worker.Limit:
+            pass
+    drain(w)
+    check([f["label"] for f in projects.status(pid)["failed"]] == ["Chapter 2"], "a chapter Claude always fails on is skipped in the end")
+    calls["down"] = None
+    client.post(f"/books/translate/api/projects/{pid}", json={"retry": True})
+    drain(w)
+
+    # A stop chapter takes in the prologue and interludes before it
+    kept = run.store.chapters(kinds=("chapter", "extra", "note"))
+    changed = run.store.chapters(kinds=("chapter", "extra", "note"))
+    changed[1].kind, changed[1].gnum = "extra", None
+    run.store.replace_chapters(changed)
+    check([c.seq for c in run.targets({"target": 3})] == [c.seq for c in kept[:3]], "a stop chapter takes in an interlude before it")
+    run.store.replace_chapters(kept)
 
     # A chapter that can't be translated is skipped after two tries, until Try again
     calls["broken"] = {"故事结束了"}
-    client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "终章", "en": "Finale"})
+    redo(run, seq["终章"])
+    run.quiet = None
     with books.BOOKS_DIR.joinpath(english_id, "book.json").open() as f:
         rev = json.load(f)["rev"]
     drain(w)

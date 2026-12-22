@@ -110,7 +110,7 @@
     const until = s?.waiting_until && new Date(s.waiting_until * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
     return [
       el("p", { className: "state", textContent: d.pairs.length ? "Writing the next passage…" : "Writing the first passage…" }),
-      el("p", { className: "hint", textContent: s?.state === "waiting" ? `The plan's usage limit is reached. It carries on by itself at about ${until}.`
+      el("p", { className: "hint", textContent: s?.state === "waiting" ? s.error ? `Claude can't be reached. It tries again at about ${until}.` : `The plan's usage limit is reached. It carries on by itself at about ${until}.`
         : s ? `Stopped: ${s.error || "something went wrong"}`
         : "Usually under a minute. If a chapter is being translated, that finishes first. You can leave and come back." }),
       undo(d),

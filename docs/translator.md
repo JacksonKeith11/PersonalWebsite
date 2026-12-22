@@ -17,14 +17,15 @@ are done.
   Change it in that repo, then sync; don't edit the copy here.
 - **`worker.py`** runs in the `translator` container (`python -m app.translator.worker`). It serves
   projects oldest first, a chunk of ten new chapters at a time (`projects.CHUNK`): extract terms
-  from every chapter up to the chunk and thirty past it (`LOOKAHEAD`), decide new terms, summarize, translate the chunk plus up to ten
-  earlier chapters a glossary change made stale, then rebuild the English EPUB from every translated
+  from every chapter up to the chunk and thirty past it (`LOOKAHEAD`), decide new terms, summarize, translate the chunk plus bring up to date up to ten
+  earlier chapters a glossary change left behind, then rebuild the English EPUB from every translated
   chapter and `epub.save` it (first time) or `epub.update` it (after), which keeps the book's id,
   reading position and the narration of unchanged chapters.
 - **On the plan:** requests go through Claude Code (`claude -p`, the `claude-code` backend) signed in
   with `CLAUDE_CODE_OAUTH_TOKEN`, so they count against the owner's Claude plan, not an API bill.
   On a usage limit the worker sleeps until the reset (plus a minute; 30 minutes if the message
-  doesn't say) and carries on. All projects wait together, since the limit is the account's.
+  doesn't say) and carries on. All projects wait together, since the limit is the account's. When
+  Claude can't be reached it waits the same way, five minutes at a time.
 - **The page** (`routes.py`, `page.py`, `translate.js`) polls `/books/translate/api/state` every 5 s
   while visible. Per project: progress, what the worker is doing, Pause/Resume, Read (the English
   book), Try again (shown after failures, errors and during a limit wait, where it ends the wait),
@@ -61,14 +62,22 @@ are done.
 - **The library copy is rebuilt whole** each chunk. It costs a few seconds at full length (1,400
   chapters: export 0.3 s, `epub.update` 3 s, the pending scan under a second), which is nothing
   next to a chapter's model call.
-- **Tuned for Lord of the Mysteries.** The prompts' book brief describes it, and a book whose title
-  contains 诡秘之主 gets the seed glossary and the English title "Lord of the Mysteries". Any other
-  book is titled "<source title> (English)" and starts with an empty glossary; it works, with a
-  brief that describes the wrong book.
+- **Tuned for Lord of the Mysteries, and fit for others.** The prompts are written for it, and a book
+  whose title contains 诡秘之主 gets them as they are, the seed glossary and the English title "Lord of
+  the Mysteries". For any other book one request describes it from its opening (`stages.describe`, kept
+  in the store as `about`), and `prompts.for_book` puts that in place of the brief and swaps the lines
+  that only hold for LotM (`_ELSEWHERE`). When you edit a prompt line listed there, edit its pair too: a test fails if
+  one no longer matches. Such a book is titled "<source title> (English)" and starts with an empty glossary.
+- **Finding the chapters** (`epub_in.classify`): the numbering that fits the most headings (章, 回, 节, 话,
+  集/幕, "Chapter N", or bare numbers) is used for the whole book, from ordinary paragraphs if the
+  file has no headings, and a file may hold several chapters. 卷 and 部 are both volumes, alone or in
+  the chapter's heading. 楔子, 序章, 间章, 尾声 and the like are story and go by their own English name; an unnumbered document between
+  chapters is an author's note only if it talks like one. This only runs when a project starts: a
+  stored book keeps its chapter list, so changing the rules never renumbers one under way.
 
 - **A new version brings old projects up to date itself.** `Run.upgrade` runs once per version of
-  each thing (marks in the store's `meta` table): it repairs the stored source text
-  (`MEND_VERSION`), takes the website adverts out of it (`CLEAN_VERSION`) and loads the starting glossary again (by the file's hash), skipping any term
+  each thing (marks in the store's `meta` table): it puts back story once dropped as an author's note
+  (`NOTES_VERSION`), repairs the stored source text (`MEND_VERSION`), takes the website adverts out of it (`CLEAN_VERSION`) and loads the starting glossary again (by the file's hash), skipping any term
   the reader set. So a correction for everyone's *Lord of the Mysteries* goes in
   `lotmtl/seeds/lotm-seed.tsv`. A new `TRANSLATE_VERSION` or a changed term does the rest: the
   chapters become stale and are redone, ten per chunk alongside new ones, in book order.
@@ -76,9 +85,12 @@ are done.
   on unless the New translation form or Settings turns them off; `projects._defaults` turns them on for translations begun before
   the polish existed). The polish takes about 25 paragraphs at a time (`TranslateStage.SECTION`):
   given a whole chapter it changed 18 and 15 paragraphs of chapters 13 and 16, in sections 44 and 67.
-  Together they add about four to seven requests a chapter. They aren't in the translate
-  key: switching one redoes nothing, and applies to chapters translated from then on. If the check
-  can't run, the polish is dropped, since nobody has compared it with the Chinese.
+  The check takes about 35 (`CHECKED`) and answers in a JSON schema. Given whole chapters and asked
+  for plain lines, it found 37 of 45 planted mistakes against 17 of 18, and one garbled reply in
+  sixteen passed for "no mistakes". Together they add about five to eight requests a chapter. They
+  aren't in the translate key: switching one redoes nothing, and applies to chapters translated from
+  then on. If a section can't be checked after two tries, its polish is dropped, since nobody has
+  compared it with the Chinese, and a warning says so.
 - **The taste test stays blind and spoils nothing.** The API leaves out which version is which until
   every pair is judged, and picks are final after that. Passages come from chapters before the
   reader's place in the English book (or the first ten), and a chapter is only shown examples from
@@ -118,6 +130,12 @@ are done.
   isn't found in 绯红月光, nor 道格 (Doug) in 知道格斗. It takes 2-3 s to build, once per store.
 - **Chapters are prepared as they start,** not all at once, because each prompt carries the end of the
   previous chapter's English, which may have been translated seconds earlier.
+- **A "PS" at the start of a chapter is only that line.** Everything after a PS used to go, and chapter
+  1295 opens with one, so it lost 57 of its 61 paragraphs. Now, when more follows than a note has
+  (`NOTE_MAX`), only the line goes, unless what follows repeats the chapter (781 has a second copy
+  of itself after its PS). `stages.restore_story` does the same for books already stored.
+- **Lines the model adds** under a paragraph, after a blank line or as a tag (`</chapter>`), used to join
+  it and could reach the book. `parse_numbered` leaves them out and the paragraph is asked for again.
 - **Omissions are reported.** `<omit>` is for author's notes, but it once hid a dropped footnote and a
   merged paragraph. Each now gets a second opinion in the repair round, then a warning.
 - **Paragraph numbers in warnings count the Chinese.** The export joins a lead-in (He said,) to the
@@ -157,7 +175,12 @@ are done.
   leave the translator on its old image forever.
 - **`init: true`** on the service lets a redeploy's SIGTERM stop the worker at once; Python as PID 1
   would ignore it and wait out the 10 s kill timeout. A chapter cut off by a redeploy is redone.
-- **Failures:** a chapter that fails a stage twice (a reply that can't be repaired, a refusal) is
+- **An outage isn't a failure.** With no connection `claude -p` retries for three minutes and then
+  reports an ordinary error; counted against chapters, a night offline would have skipped the rest
+  of the book. `llm.UnreachableError` (no connection, overload, a 5xx) puts the chapter back and the
+  worker waits (state "waiting" with the reason in `error`). A fault that Claude itself reports at the same chapter twelve
+  times (`MAX_FAULTS`) does skip it, in case that chapter is what sets it off.
+- **Failures:** a chapter that fails a stage twice (a reply that can't be read or repaired, a refusal) is
   skipped and listed on the page until Try again. A crash inside a project's step marks that project
   "error" and skips it until its `project.json` changes, so one bad book can't stall the others.
 - **A missing or expired token** shows on the page as "Claude Code isn't signed in" (with a note when
@@ -165,16 +188,22 @@ are done.
   from `claude setup-token` last about a year.
 - **Deleting a translation** removes `data/translator/<id>/` (the worker does it, so it never yanks
   a store out from under itself). The English book stays in the library.
-- **Glossary changes redo chapters.** The translate key includes the glossary entries a chapter
-  uses, so changing one sends every translated chapter using it back (and their recaps). On a long
-  book a common name's change can mean hundreds of chapters, ten per chunk alongside new ones.
+- **Glossary changes touch only the paragraphs that need it.** The translate key includes the glossary
+  entries a chapter uses, so a new or changed one makes every chapter using it stale. Each output also
+  keeps what its key was made from (`made` in the store). If only the glossary moved, `Stage.settle`
+  passes a chapter whose English already follows it, with no request, and `TranslateStage.start`
+  sends one repair for just the paragraphs that don't. In the first forty chapters about 35 redos came from late names, and
+  the English really lacked the name in about five. A new model or prompt version, or a changed source, still redoes the
+  whole chapter. A paragraph put right this way isn't polished or checked for meaning again. Recaps are redone only if a name in them changed or a new person is missing.
+- **Chapters from before `made` existed** get it worked out (`Stage.recover`): the glossary without some
+  of the entries newer than the chapter has to give its key. If nothing does, it's redone whole.
 
 ## Checks
 
 `python3 tools/translator-check.py` (in `check-all.sh`, a few seconds): an invented Chinese EPUB in a
 scratch library, a scripted model in place of Claude, the real routes and worker. It covers the
-gates, starting, the whole pipeline into the library, a glossary edit redoing exactly the chapters
+gates, starting, the whole pipeline into the library, a glossary edit putting right only the paragraphs
 that use the term in the same library book, a damaged source file, bringing an older project up to
-date, contextual terms, omissions, the meaning check, pausing, a stop chapter, a usage limit, a chapter
+date, story put back, a book that isn't LotM, contextual terms, omissions, the meaning check, pausing, a stop chapter, a usage limit, an outage, a chapter
 skipped after two failures and Try again, the taste test, deleting, and the page being off without a password.
 The real image: `docker build -f Dockerfile.translator .` then `docker run --rm <image> claude --version`.

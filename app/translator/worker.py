@@ -5,7 +5,8 @@ decide the new ones, summarize, translate, plus any earlier chapter a glossary c
 then rebuilds the English EPUB from every translated chapter and saves it into the owner's library,
 so the book there grows as the translation goes. Requests go through Claude Code on the owner's
 Claude plan (CLAUDE_CODE_OAUTH_TOKEN), so they count against the plan's usage limits: on a limit
-the worker sleeps until it resets and carries on.
+the worker sleeps until it resets and carries on. When Claude can't be reached it tries again every
+few minutes. Neither counts against a chapter.
 
 Only this process opens a project's SQLite store; the web side talks to it through files (see
 projects.py). Pausing, deleting and glossary edits are picked up between chapters.
@@ -28,18 +29,19 @@ from app.books import epub
 from app.books import store as books
 
 from . import projects
-from .lotmtl import taste
+from .lotmtl import prompts, taste
 from .lotmtl.clean import CLEAN_VERSION
 from .lotmtl.cli import SEED, load_tsv
 from .lotmtl.config import Config
 from .lotmtl.decide import audit, decide
-from .lotmtl.epub_in import classify, read_epub
+from .lotmtl.epub_in import NOTES_VERSION, classify, read_epub
 from .lotmtl.export import EXPORT_VERSION, write_epub
 from .lotmtl.glossary import CONTEXTUAL, consistency_problems
-from .lotmtl.llm import BackendSetupError, ClaudeCodeBackend, ModelError, UsageLimitError
+from .lotmtl.llm import BackendSetupError, ClaudeCodeBackend, ModelError, RetryLater, UnreachableError
 from .lotmtl.mend import MEND_VERSION, mend
-from .lotmtl.runner import DEFAULT_LIMIT_WAIT, run_direct
-from .lotmtl.stages import clean_store, label, make_stage, recheck_warnings, recount_terms
+from .lotmtl.runner import DEFAULT_LIMIT_WAIT, UNREACHABLE_WAIT, run_direct
+from .lotmtl.stages import (clean_store, describe, label, make_stage, recheck_warnings, recount_terms,
+                            restore_story)
 from .lotmtl.store import TERM_ACTIVE, Store, Term
 from .lotmtl.validate import CHECK_VERSION
 
@@ -50,12 +52,14 @@ HEARTBEAT = projects.ROOT / "worker.json"
 IDLE = 10            # seconds between looks when there's nothing to do
 SETUP_RETRY = 15 * 60
 MAX_ATTEMPTS = 2     # a chapter that fails this often at a stage is skipped until Retry
+# Tries, UNREACHABLE_WAIT apart, that can meet a fault at Claude's end at the same chapter before that
+# chapter is skipped too: by then it may be the chapter that sets it off.
+MAX_FAULTS = 12
 # Chapters past the ones being translated whose names and terms are found (and given English)
 # first. A name the extractor misses in one chapter is usually caught in a later one; finding it
 # before the earlier chapter is translated saves translating that chapter again.
 LOOKAHEAD = 30
 EFFORT = {"extract": "low", "decide": "high", "summarize": "low", "translate": "medium"}
-LOTM = "诡秘之主"
 TASTE_TRIES = 3      # passages in a row that can fail before a round of the taste test ends early
 
 
@@ -64,12 +68,17 @@ class Stop(Exception):
 
 
 class Limit(Exception):
-    def __init__(self, reset_at: float | None):
-        self.reset_at = reset_at
+    """Nothing can be asked for now. `error` is set when it's for lack of a connection, not of usage."""
+
+    def __init__(self, e: RetryLater):
+        lost = isinstance(e, UnreachableError)
+        self.error = str(e) if lost else ""
+        self.until = (e.reset_at or time.time() + DEFAULT_LIMIT_WAIT) + 60 if not lost \
+            else time.time() + UNREACHABLE_WAIT
 
 
 def english_title(project: dict) -> tuple[str, str]:
-    if LOTM in project["title"]:
+    if prompts.is_lotm(project["title"]):
         return "Lord of the Mysteries", "Cuttlefish That Loves Diving"
     return f"{project['title']} (English)", ""
 
@@ -108,7 +117,8 @@ class Run:
 
     def cfg(self, project: dict) -> Config:
         title, author = english_title(project)
-        cfg = Config(root=str(self.dir), db="lotm.sqlite", title=title, author=author)
+        cfg = Config(root=str(self.dir), db="lotm.sqlite", title=title, title_zh=project["title"],
+                     author=author)
         cfg.models["translate"] = project.get("model") if project.get("model") in projects.MODELS \
             else next(iter(projects.MODELS))
         cfg.effort = dict(EFFORT)
@@ -188,9 +198,14 @@ class Run:
         return True
 
     def upgrade(self, project: dict) -> None:
-        """Bring the store up to date with this version of the translator: the repair of a
-        damaged source text, the cleaning out of its adverts, and the starting glossary. Each runs
-        once per version, on a new project and on one begun before it. A term the reader set is never touched."""
+        """Bring the store up to date with this version of the translator: story once dropped as an
+        author's note, the repair of a damaged source text, the cleaning out of its adverts, and the
+        starting glossary. Each runs once per version, on a new project and on one begun before it. A
+        term the reader set is never touched."""
+        if self.store.meta("notes") != NOTES_VERSION:
+            for c in restore_story(self.cfg(project), self.store):
+                self.log(f"{label(c)}: put back text that had been left out as an author's note")
+            self.store.set_meta("notes", NOTES_VERSION)
         if self.store.meta("mended") != MEND_VERSION:
             chapters = self.store.chapters(kinds=("chapter", "extra", "note"))
             fixed = mend(chapters)
@@ -205,7 +220,7 @@ class Run:
                 self.log(f"took website adverts and other debris out of the source: {len(debris.dropped)} "
                          f"paragraphs removed, {len(debris.trimmed)} trimmed")
             self.store.set_meta("cleaned", CLEAN_VERSION)
-        if LOTM in project["title"]:
+        if prompts.is_lotm(project["title"]):
             sig = hashlib.sha256(Path(SEED).read_bytes()).hexdigest()
             if self.store.meta("seeded") != sig:
                 n = load_tsv(self.store, SEED, default_status="seed", keep=("confirmed",))
@@ -216,8 +231,9 @@ class Run:
 
     def targets(self, project: dict) -> list:
         target = project.get("target")
-        return [c for c in self.store.chapters()
-                if not target or (c.kind == "chapter" and c.gnum <= target)]
+        chapters = self.store.chapters()
+        last = max((c.seq for c in chapters if c.kind == "chapter" and c.gnum <= target), default=0) if target else 0
+        return [c for c in chapters if not target or c.seq <= last]   # a prologue or interlude on the way counts
 
     def skipped(self, stage: str) -> set[int]:
         prefix = f"{stage}:"
@@ -232,8 +248,15 @@ class Run:
         self.set(state="working", stage=stage.name, detail=what, error="", waiting_until=None)
         stats = run_direct(stage, chapters, backend, log=self.log, wait_on_limit=False,
                            should_stop=self.should_stop)
-        if stats.stopped.startswith("usage limit"):
-            raise Limit(stats.reset_at)
+        if stats.later:
+            if getattr(stats.later, "answered", False):
+                key = f"{stage.name}:{stats.later_seq}"
+                faults = self.status.setdefault("faults", {})
+                faults[key] = faults.get(key, 0) + 1
+                if faults[key] >= MAX_FAULTS:
+                    self.status["attempts"][key], self.status["errors"][key] = MAX_ATTEMPTS, str(stats.later)
+                self.set()
+            raise Limit(stats.later)
         if stats.stopped:
             raise Stop()
         if stats.failed:
@@ -263,7 +286,7 @@ class Run:
             self.set(state="paused", detail="", waiting_until=None)
             return False
         if project.get("retry", 0) != self.status.get("retry_seen", 0):
-            self.status["attempts"], self.status["errors"] = {}, {}
+            self.status["attempts"], self.status["errors"], self.status["faults"] = {}, {}, {}
             self.set(retry_seen=project.get("retry", 0), error="")
         if not self.ingest(project):
             return False
@@ -272,6 +295,7 @@ class Run:
         cfg = self.cfg(project)
         chapters = self.targets(project)
         tr = make_stage("translate", cfg, self.store)
+        tr.settle(chapters)
         done = self.store.outputs("translate")
         skip = self.skipped("translate")
         pending = [c for c in tr.pending(chapters) if c.seq not in skip]
@@ -289,19 +313,32 @@ class Run:
         upto = max(c.seq for c in work)
         scope = [c for c in chapters if c.seq <= upto]
         ahead = scope + [c for c in chapters if c.seq > upto][:LOOKAHEAD]
-        span = f"{label(new[0])} to {label(new[-1])}" if new else f"{len(stale)} chapter(s) to redo"
+        span = f"{label(new[0])} to {label(new[-1])}" if new else f"{len(stale)} chapter(s) to bring up to date"
 
+        self.describe(cfg, backend)
         ex = make_stage("extract", cfg, self.store)
         self.run(ex, ex.pending(ahead), backend, f"Finding names and terms (up to {label(ahead[-1])})")
         self.decide(cfg, backend)
         sm = make_stage("summarize", cfg, self.store)
+        sm.settle(scope)
         self.run(sm, sm.pending(scope), backend, f"Summarizing ({span})")
         tr = make_stage("translate", cfg, self.store)   # sees the newly decided terms
+        tr.settle(work)
         tr.style = lambda ch: taste.guidance(*projects.judged(self.id), ch.seq, projects.STYLE)
         self.run(tr, tr.pending(work), backend, f"Translating {span}")
         self.write_warnings(chapters)
         self.publish(project, cfg, force=False)
         return True
+
+    def describe(self, cfg: Config, backend) -> None:
+        """Have the model describe the book for the prompts, once (Lord of the Mysteries has its own)."""
+        try:
+            if not self.store.meta("about") and (about := describe(cfg, self.store, backend)):
+                self.log(f"the book: {about}")
+        except RetryLater as e:
+            raise Limit(e)
+        except ModelError as e:
+            self.log(f"describing the book failed: {e}")   # tried again next chunk
 
     def decide(self, cfg: Config, backend) -> None:
         if self.should_stop():
@@ -318,8 +355,8 @@ class Run:
                 self.log(f"glossary: {line}")
             if looked.contextual:
                 self.log(f"glossary: also ordinary words, so no longer insisted on: {', '.join(looked.contextual)}")
-        except UsageLimitError as e:
-            raise Limit(e.reset_at)
+        except RetryLater as e:
+            raise Limit(e)
         except ModelError as e:
             self.log(f"glossary decisions failed: {e}")   # tried again next chunk
             return
@@ -366,8 +403,8 @@ class Run:
                 a, b = pool.map(lambda w: stage.passage(w[0], first, last, backend, w[1]), work)
             if a == b:
                 raise ModelError("both versions came out the same")
-        except UsageLimitError as e:
-            raise Limit(e.reset_at)
+        except RetryLater as e:
+            raise Limit(e)
         except BackendSetupError:
             raise
         except ModelError as e:
@@ -535,9 +572,8 @@ class Worker:
                 if not self.once():
                     time.sleep(IDLE)
             except Limit as e:
-                until = (e.reset_at or time.time() + DEFAULT_LIMIT_WAIT) + 60
-                log.info("usage limit; waiting until %s", time.strftime("%H:%M", time.localtime(until)))
-                self.wait(until, "waiting")
+                log.info("%s; waiting until %s", e.error or "usage limit", time.strftime("%H:%M", time.localtime(e.until)))
+                self.wait(e.until, "waiting", e.error)
             except BackendSetupError as e:
                 msg = str(e)
                 if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):

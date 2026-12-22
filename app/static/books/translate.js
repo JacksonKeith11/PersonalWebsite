@@ -52,7 +52,7 @@
     if (p.paused) return s.state === "working" ? "Pausing after the current chapter…" : "Paused";
     switch (s.state) {
       case "working": return s.detail || "Working…";
-      case "waiting": return `Waiting for the plan's usage limit to reset, until about ${when(s.waiting_until)}`;
+      case "waiting": return s.error ? `Can't reach Claude. Trying again at ${when(s.waiting_until)}` : `Waiting for the plan's usage limit to reset, until about ${when(s.waiting_until)}`;
       case "done": return p.target ? `Done up to chapter ${p.target}` : "Finished";
       case "error": return `Stopped: ${s.error || "something went wrong"}`;
       case "paused": return "Paused";
@@ -111,7 +111,7 @@
     });
     const settings = el("details", {}, el("summary", { textContent: "Settings" }), form,
       el("p", { className: "hint", textContent: "Changing the model also redoes the chapters already translated. Lighter models use less of the plan." }),
-      el("p", { className: "hint", textContent: "Polishing edits each new chapter to read like a novel. Checking the meaning then compares it with the Chinese and redoes any sentence that says something else, so leave it on if you polish. Together they add about four to seven requests per chapter. Changes here apply to chapters translated from now on." }), del);
+      el("p", { className: "hint", textContent: "Polishing edits each new chapter to read like a novel. Checking the meaning then compares it with the Chinese and redoes any sentence that says something else, so leave it on if you polish. Together they add about five to eight requests per chapter. Changes here apply to chapters translated from now on." }), del);
 
     // Glossary
     r.gloss = el("div", { className: "gloss" });
@@ -170,7 +170,7 @@
     r.warnSummary.textContent = s.warnings ? `Warnings (${s.warnings} in ${s.warned} chapter${s.warned === 1 ? "" : "s"})` : "Warnings (none)";
     if (r.warnings.open && r.warnKey !== warnKey) loadWarnings(p.id);
     r.warnKey = warnKey;
-    r.edits.textContent = p.pending_edits ? `${p.pending_edits} glossary change(s) waiting; they apply before the next chapter starts.` : "Tap a term to change its English. Chapters using it are translated again.";
+    r.edits.textContent = p.pending_edits ? `${p.pending_edits} glossary change(s) waiting; they apply before the next chapter starts.` : "Tap a term to change its English. Chapters already translated get only the paragraphs that need it changed.";
     if (document.activeElement !== r.model) r.model.value = p.model;
     const shared = s.glossary_notes || [];
     r.sharedBox.hidden = !shared.length;

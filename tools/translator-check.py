@@ -306,6 +306,9 @@ try:
           "paused, with glossary edits still taken in")
     r = client.post(f"/books/translate/api/projects/{pid}", json={"paused": False, "target": 2, "model": "claude-haiku-5-5"})
     check(r.status_code == 200 and r.json()["target"] == 2, "resumes with a stop chapter and a lighter model")
+    r = client.post(f"/books/translate/api/projects/{pid}", json={"model": "claude-opus-5-6"})
+    check(r.status_code == 200 and w.run_for(pid).cfg(projects.load(pid)).models["translate"] == "claude-opus-5-6", "Opus 5.6 can be picked, and the worker uses it")
+    client.post(f"/books/translate/api/projects/{pid}", json={"model": "claude-haiku-5-5"})
     check(client.post(f"/books/translate/api/projects/{pid}", json={"model": "gpt"}).status_code == 400,
           "an unknown model is refused")
     drain(w)

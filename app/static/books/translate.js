@@ -106,7 +106,7 @@
       }
     });
     const settings = el("details", {}, el("summary", { textContent: "Settings" }), form,
-      el("p", { className: "hint", textContent: "A new model applies to chapters not yet translated. Lighter models use less of the plan." }),
+      el("p", { className: "hint", textContent: "Changing the model also redoes the chapters already translated. Lighter models use less of the plan." }),
       el("p", { className: "hint", textContent: "Checking the meaning compares each new chapter with the Chinese once it's done and redoes any sentence that says something else. It adds one or two requests per chapter, so it uses more of the plan." }), del);
 
     // Glossary

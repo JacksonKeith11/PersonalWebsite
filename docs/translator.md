@@ -115,6 +115,10 @@ are done.
 - **Claude Code in the image** is the native binary from its npm package
   (`@anthropic-ai/claude-code-linux-<arch>`), fetched with Python so the image needs no apt or
   Node. It's pinned by `CLAUDE_CODE_VERSION` in `Dockerfile.translator` and doesn't update itself.
+  A new Claude model can need a newer one (Opus 5.6 needs 2.1.354), so bump it when adding a model to
+  `projects.MODELS`.
+- **The model is part of each chapter's key**, so changing a book's model translates its finished
+  chapters again. The other stages stay on lotmtl's default model whatever the page says.
 - **The deploy job only names `web tts`.** `web` `depends_on: translator`, which is what makes
   `docker compose up -d --build web tts` build and start it too. Removing that dependency would
   leave the translator on its old image forever.

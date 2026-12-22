@@ -3,6 +3,7 @@
 data/books/
   priority.json          chapter the reader asked to listen to; the worker does it first
   worker.json            what the worker is generating right now
+  import-keys.json       each reader's key for the import bookmark (see import_key)
   <id>/book.json         metadata (including the uploader's username, "owner"), chapter list, table of contents;
                          "source" is the story link of an imported book, and "rev" counts its updates
   <id>/book.epub         the original upload
@@ -22,11 +23,15 @@ import hashlib
 import json
 import os
 import re
+import secrets
+import threading
 from pathlib import Path
 
 BOOKS_DIR = Path(os.environ.get("BOOKS_DIR", "/app/data/books"))
 PRIORITY = BOOKS_DIR / "priority.json"
 WORKER = BOOKS_DIR / "worker.json"
+IMPORT_KEYS = BOOKS_DIR / "import-keys.json"  # username -> key
+_keys_lock = threading.Lock()
 NARRATE = "narrate"
 NARRATE_FROM = "narrate_from"
 VOICE_FILE = "voice"
@@ -74,6 +79,23 @@ def write_text(path: Path, text: str) -> None:
 
 def write_json(path: Path, data) -> None:
     write_text(path, json.dumps(data))
+
+
+def import_key(user: str) -> str:
+    """The key in a reader's import bookmark, which runs on other sites' pages: it can add stories to
+    their library and nothing else, unlike the username, which opens it."""
+    with _keys_lock:
+        keys = read_json(IMPORT_KEYS, {})
+        if user not in keys:
+            keys[user] = secrets.token_urlsafe(18)
+            BOOKS_DIR.mkdir(parents=True, exist_ok=True)
+            write_json(IMPORT_KEYS, keys)
+        return keys[user]
+
+
+def import_user(key) -> str | None:
+    """Whose import bookmark carries this key."""
+    return next((user for user, k in read_json(IMPORT_KEYS, {}).items() if k == key), None)
 
 
 def book_dir(book_id: str) -> Path | None:

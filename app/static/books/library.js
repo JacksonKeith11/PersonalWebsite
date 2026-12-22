@@ -426,75 +426,106 @@
   });
 
   // The "Import to Library" bookmarklet, for Royal Road and the forums, which block this server but
-  // not the reader's browser. It opens /books/receive as a popup (which has the books_user cookie);
-  // the server's parsers ask through it for the pages they need, and the browser fetches them here,
-  // a second apart, and sends them back. Self-contained, since it's serialized into the link.
-  function grab(origin) {
-    const fail = (m) => alert("Import to Library: " + m);
+  // not the reader's browser. The server's parsers say which pages they need, and the browser
+  // fetches them here, a second apart, and sends them to /books/bookmarklet. No popup: iOS Safari
+  // blocks those even from a tap on the page. If the site's CSP won't let the page talk to the
+  // library, a plain link opens /books/receive, which passes the pages on instead (receive.js).
+  // Self-contained, since it's serialized into the link. `key` can only import (store.import_key).
+  function grab(origin, key) {
     const sites = /(^|\.)(royalroad\.com|spacebattles\.com|sufficientvelocity\.com|questionablequesting\.com)$/;
-    if (!sites.test(location.hostname)) return fail("open a story on Royal Road, SpaceBattles, Sufficient Velocity or Questionable Questing first.");
-    const open = () => window.open(origin + "/books/receive", "books-receive", "popup,width=480,height=320");
-    // Some browsers don't count using a bookmark as a click, and block the popup. A click on the
-    // page itself does count, so ask for one. (Styled from script: the site's CSP may bar the rest.)
-    const ask = () => {
-      const id = "import-to-library";
-      const old = document.getElementById(id);
-      if (old) old.remove();
-      const box = document.createElement("div");
-      box.id = id;
-      box.style.cssText = "all:initial;position:fixed;z-index:2147483647;top:16px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:12px;border-radius:10px;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.45)";
-      const button = (text, colors, onclick) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = text;
-        b.style.cssText = "all:initial;box-sizing:border-box;min-height:44px;padding:0 16px;border-radius:8px;font:600 16px system-ui,sans-serif;white-space:nowrap;cursor:pointer;" + colors;
-        b.addEventListener("click", onclick);
-        box.append(b);
-        return b;
-      };
-      const go = button("Import to Library", "background:#1f5fae;color:#fff", () => {
-        const win = open();
-        if (!win) return fail(`your browser is blocking pop-ups from ${location.hostname}. Allow them in its settings, then try again.`);
-        box.remove();
-        relay(win);
-      });
-      button("Cancel", "background:#eee;color:#222", () => box.remove());
-      document.body.append(box);
-      go.focus();
+    if (!sites.test(location.hostname)) {
+      alert("Import to Library: open a story on Royal Road, SpaceBattles, Sufficient Velocity or Questionable Questing first.");
+      return;
+    }
+    // Styled from script, since the site's CSP may bar style sheets. Removing the box cancels.
+    const id = "import-to-library";
+    const old = document.getElementById(id);
+    if (old) old.remove();
+    const make = (tag, css, text) => {
+      const e = document.createElement(tag);
+      e.style.cssText = "all:initial;box-sizing:border-box;font:16px/1.4 system-ui,sans-serif;color:#222;" + css;
+      if (text) e.textContent = text;
+      return e;
     };
-    const relay = (win) => {
-      const send = (msg) => win.postMessage(msg, origin);
-      // Never negative: browsers wrap a delay to 32 bits, so a very negative one can mean weeks.
-      const wait = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
-      // The parsers don't need scripts and the like, except Royal Road's chapter list and story details.
-      const trim = (html) => {
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        for (const el of doc.querySelectorAll("script, noscript, svg, iframe, link, template")) {
-          if (el.type !== "application/ld+json" && !/window\.chapters\s*=/.test(el.textContent)) el.remove();
-        }
-        return doc.documentElement.outerHTML;
-      };
-      let last = 0;
+    const pill = "display:flex;align-items:center;min-height:44px;padding:0 16px;border-radius:8px;font-weight:600;cursor:pointer;";
+    const box = make("div", "position:fixed;z-index:2147483647;top:12px;left:12px;right:12px;max-width:480px;margin:0 auto;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:12px;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.45)");
+    box.id = id;
+    const status = make("div", "display:block;overflow-wrap:anywhere");
+    const row = make("div", "display:flex;gap:8px");
+    const close = make("button", pill + "background:#eee", "Cancel");
+    close.type = "button";
+    close.addEventListener("click", () => box.remove());
+    row.append(close);
+    box.append(status, row);
+    document.body.append(box);
+    const show = (text) => { status.textContent = text; };
+    const finish = (text) => { show(text); close.textContent = "Close"; };
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))); // very negative delays wrap to weeks
+    // The parsers don't need scripts and the like, except Royal Road's chapter list and story details.
+    const trim = (html) => {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      for (const el of doc.querySelectorAll("script, noscript, svg, iframe, link, template")) {
+        if (el.type !== "application/ld+json" && !/window\.chapters\s*=/.test(el.textContent)) el.remove();
+      }
+      return doc.documentElement.outerHTML;
+    };
+    let last = 0;
+    const get = async (url) => {
+      await wait(last + 1000 - Date.now());
+      last = Date.now();
+      // Always this site: the server's link may name another of its hostnames (www. or not).
+      const u = new URL(url);
+      const r = await fetch(u.pathname + u.search, { credentials: "include" });
+      if (!r.ok) throw new Error(`${location.hostname} returned an error (${r.status}).`);
+      return trim(await r.text());
+    };
+    // The pages by URL, or null if cancelled.
+    const collect = async (urls, progress) => {
+      const pages = {};
+      for (const [i, url] of urls.entries()) {
+        if (!box.isConnected) return null;
+        progress(i, urls.length);
+        // Once more if the connection dropped, as when a phone sleeps; not if the site said no.
+        pages[url] = await get(url).catch((err) => {
+          if (err instanceof TypeError) return get(url);
+          throw err;
+        });
+      }
+      return box.isConnected ? pages : null;
+    };
+    const fetching = (i, n) => show(`Fetching page ${i + 1} of ${n}. Keep this page open.`);
+
+    // Sent as plain text, which needs no CORS preflight.
+    const post = async (body) => {
+      const r = await fetch(origin + "/books/bookmarklet", { method: "POST", credentials: "omit", body: JSON.stringify({ key, ...body }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.detail || `The library returned an error (${r.status}).`);
+      return data;
+    };
+
+    const viaTab = () => {
+      show("This site won't let the bookmark reach your library directly. Tap Continue, and come back to this tab if the import stalls.");
+      const link = make("a", pill + "background:#1f5fae;color:#fff", "Continue");
+      link.href = origin + "/books/receive";
+      link.target = "_blank";
+      link.rel = "opener";
+      row.prepend(link);
       let busy = false;
       addEventListener("message", async (e) => {
-        if (e.source !== win || e.origin !== origin) return;
+        if (e.origin !== origin || !e.source || !box.isConnected) return;
+        const send = (msg) => e.source.postMessage(msg, origin);
         if (e.data === "ready") return send({ type: "start", url: location.href });
         if (!e.data || e.data.type !== "need" || busy) return;
         busy = true;
         try {
-          const pages = {};
-          for (const [i, url] of e.data.urls.entries()) {
-            if (win.closed) return;
-            send({ type: "progress", done: i, total: e.data.urls.length });
-            await wait(last + 1000 - Date.now());
-            last = Date.now();
-            // Always this site: the server's link may name another of its hostnames (www. or not).
-            const u = new URL(url);
-            const r = await fetch(u.pathname + u.search, { credentials: "include" });
-            if (!r.ok) throw new Error(`${location.hostname} returned an error (${r.status}).`);
-            pages[url] = trim(await r.text());
-          }
+          const pages = await collect(e.data.urls, (done, total) => {
+            fetching(done, total);
+            send({ type: "progress", done, total });
+          });
+          if (!pages) return send({ type: "error", message: "Cancelled." });
           send({ type: "pages", pages });
+          show("Sent to the other tab.");
         } catch (err) {
           send({ type: "error", message: String((err && err.message) || err) });
         } finally {
@@ -502,12 +533,45 @@
         }
       });
     };
-    const win = open();
-    if (win) relay(win);
-    else ask();
+
+    const run = async () => {
+      show("Looking at the story…");
+      let data;
+      try {
+        data = await post({ url: location.href });
+      } catch (err) {
+        if (err instanceof TypeError) return viaTab(); // refused before it left the browser
+        throw err;
+      }
+      while (data.need) {
+        const pages = await collect(data.need, fetching);
+        if (!pages) return;
+        show("Sending the pages to your library…");
+        data = await post({ session: data.session, pages }).catch((err) => {
+          throw err instanceof TypeError ? new Error("lost contact with the library. Try the bookmark again.") : err;
+        });
+      }
+      show("Building the book…");
+      for (let failed = 0; box.isConnected; ) {
+        const { job } = await post({ job: data.id }).catch((err) => {
+          if (++failed > 5) throw new Error("lost contact with the library. The book may still arrive there.");
+          return { job: { status: "running" } };
+        });
+        if (!job) return finish("Finished. Check your library.");
+        if (job.status === "error") throw new Error(job.error);
+        if (job.status === "done") {
+          if (!job.update) return finish(`Added “${job.title}” to your library.`);
+          return finish(job.new ? `Added ${job.new} new chapter${job.new === 1 ? "" : "s"} to “${job.title}”.` : `“${job.title}” has no new chapters.`);
+        }
+        await wait(2000);
+      }
+    };
+    // Keep the phone awake where that's allowed: asleep, it stops fetching.
+    if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {});
+    run().catch((err) => finish(`Couldn't import: ${(err && err.message) || err}`));
   }
 
-  const bookmarklet = "javascript:" + encodeURIComponent(`(${grab})(${JSON.stringify(location.origin)})`);
+  const bookmarklet = "javascript:" + encodeURIComponent(`(${grab})(${JSON.stringify(location.origin)},${JSON.stringify($("#bookmarklet").dataset.key)})`);
   $("#bookmarklet").href = bookmarklet;
   $("#bookmarklet").addEventListener("click", (e) => {
     e.preventDefault();

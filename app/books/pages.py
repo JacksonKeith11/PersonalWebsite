@@ -1,7 +1,7 @@
 import json
 from html import escape
 
-ASSET_VERSION = 42
+ASSET_VERSION = 43
 STYLE = "/static/style.css?v=10"
 # What the pages load from this site, kept by the service worker (sw.js) so they open offline.
 SHELL = [
@@ -79,7 +79,7 @@ def login(next_path: str = "/books", failed: bool = False) -> str:
 """
 
 
-def library(user: str, translate: bool = False) -> str:
+def library(user: str, import_key: str, translate: bool = False) -> str:
     translate_link = '<a class="btn add" href="/books/translate">Translate</a>' if translate else ""
     return f"""<!doctype html>
 <html lang="en">
@@ -108,7 +108,7 @@ def library(user: str, translate: bool = False) -> str:
         <button type="submit" class="btn">Import</button>
       </form>
       <p class="link-hint">Royal Road and SpaceBattles block downloads from this server. Instead, drag
-        <a id="bookmarklet" class="bookmarklet" href="#">Import to Library</a> to your bookmarks bar
+        <a id="bookmarklet" class="bookmarklet" data-key="{escape(import_key)}" href="#">Import to Library</a> to your bookmarks bar
         (or <button id="bookmarklet-copy" class="linkish" type="button">copy it</button> into a new bookmark's
         address), then use it on the story's page there. It works on the other forums too.</p>
     </div>

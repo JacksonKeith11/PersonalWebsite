@@ -2,7 +2,7 @@
 // Road page in a real browser with its popup blocker on. Nothing is fetched from Royal Road.
 //
 //     node tools/books-bookmarklet-check.js --serve    (tools/check-all.sh does this)
-//     ... --shots <folder>                              also saves a screenshot of the button
+//     ... --shots <folder>                              also saves screenshots of the box
 //
 // Exits 77 ("skipped") when Playwright or its browser isn't installed here.
 const { spawn } = require('child_process');
@@ -18,6 +18,9 @@ let chromium;
 try { ({ chromium } = require('playwright')); } catch (e) { skip('Playwright is not installed'); }
 
 const SITE = 'https://www.royalroad.com';
+const [DIRECT, STRICT, CANCELLED, BAD_KEY] = ['101', '102', '103', '104'];
+// The library is on localhost here, which Chromium asks about; the real one is a public site.
+const PERMISSIONS = ['local-network-access'];
 const storyPath = id => `/fiction/${id}/a-made-up-story`;
 const story = (id, bookmarklet) => {
   const chapters = [1, 2].map(n => ({ id: n, title: `Chapter ${n}`, url: `${storyPath(id)}/chapter/${n}/chapter-${n}` }));
@@ -52,46 +55,71 @@ const check = (ok, what) => { if (!ok) throw new Error(what); console.log('ok   
       await new Promise(r => setTimeout(r, 250));
     }
 
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 700 } });
-    ctx.setDefaultTimeout(8000);
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 700 }, permissions: PERMISSIONS });
+    ctx.setDefaultTimeout(12000);
     await ctx.addCookies([{ name: 'books_user', value: 'checker', url: base }]);
     const library = await ctx.newPage();
     await library.goto(base + '/books');
-    const bookmarklet = decodeURIComponent((await library.locator('#bookmarklet').getAttribute('href')).replace(/^javascript:/, ''));
+    const link = library.locator('#bookmarklet');
+    const bookmarklet = decodeURIComponent((await link.getAttribute('href')).replace(/^javascript:/, ''));
+    check(!bookmarklet.includes('checker'), "the bookmark doesn't hold the username");
 
-    let onLoad = false; // whether the page runs the bookmarklet itself, which no click stands behind
+    // The page runs the bookmarklet itself, so no click stands behind it, as in Safari.
     await ctx.route(SITE + '/**', route => {
       const p = new URL(route.request().url()).pathname;
-      const body = p.includes('/chapter/') ? chapter : story(p.split('/')[2], onLoad && bookmarklet);
-      return route.fulfill({ contentType: 'text/html', body });
+      const id = p.split('/')[2];
+      const headers = id === STRICT ? { 'Content-Security-Policy': "connect-src 'self'" } : {};
+      const body = p.includes('/chapter/') ? chapter : story(id, id === BAD_KEY ? bookmarklet.replace(/"[^"]*"\)$/, '"nope")') : bookmarklet);
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', headers, body });
     });
-    const done = popup => popup.getByText(/^Added “Made-up Story/).waitFor().catch(async () => {
-      throw new Error(`the popup at ${popup.url()} says: ${await popup.locator('body').innerText()}`);
+    const start = async id => {
+      const page = await ctx.newPage();
+      page.popups = 0;
+      page.on('popup', () => page.popups++);
+      page.box = page.locator('#import-to-library');
+      await page.goto(SITE + storyPath(id));
+      return page;
+    };
+    const says = async (page, where, text) => where.getByText(text).waitFor().catch(async () => {
+      throw new Error(`expected ${text}, but ${page.url()} says: ${await page.locator('body').innerText()}`);
     });
-    const page = await ctx.newPage();
+    const shot = (page, name) => SHOTS && page.screenshot({ path: path.join(SHOTS, name + '.png') });
 
-    // Allowed: evaluate counts as a click.
-    await page.goto(SITE + storyPath(101));
-    let [popup] = await Promise.all([page.waitForEvent('popup'), page.evaluate(bookmarklet)]);
-    await done(popup);
-    check(await page.locator('#import-to-library').count() === 0, 'popup allowed: imports with no button');
-    await popup.close();
-
-    // Blocked: the button appears, and clicking it imports.
-    onLoad = true;
-    let popups = 0;
-    page.on('popup', () => popups++);
-    await page.goto(SITE + storyPath(102));
-    const button = page.locator('#import-to-library button', { hasText: 'Import to Library' });
-    await button.waitFor();
-    check(popups === 0, 'popup blocked: the page gets a button instead');
-    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'bookmarklet-button.png') });
-    [popup] = await Promise.all([page.waitForEvent('popup'), button.click()]);
-    await done(popup);
-    check(await page.locator('#import-to-library').count() === 0, 'clicking it imports the story, and the button goes');
-
-    const books = await library.evaluate(() => fetch('/books/api/library').then(r => r.json()));
-    check(books.length === 2, 'both stories are in the library');
+    await Promise.all([
+      (async () => {
+        const page = await start(DIRECT);
+        await says(page, page.box, /^Fetching page 2 of 2/);
+        await shot(page, 'fetching');
+        await says(page, page.box, /^Added “Made-up Story/);
+        await shot(page, 'added');
+        check(page.popups === 0, 'a story imports from its own page, with no popup');
+        await page.reload();
+        await says(page, page.box, /has no new chapters/);
+        check(true, 'importing it again finds nothing new');
+      })(),
+      (async () => {
+        const page = await start(STRICT);
+        const go = page.box.getByText('Continue', { exact: true });
+        await go.waitFor();
+        await shot(page, 'strict');
+        const [tab] = await Promise.all([page.waitForEvent('popup'), go.click()]);
+        await says(tab, tab.locator('#status'), /^Added “Made-up Story/);
+        check(true, "a site whose CSP forbids that imports through the link's tab");
+      })(),
+      (async () => {
+        const page = await start(CANCELLED);
+        await says(page, page.box, /^Fetching page 1 of 2/);
+        await page.box.getByText('Cancel', { exact: true }).click();
+        check(await page.box.count() === 0, 'Cancel closes the box');
+      })(),
+      (async () => {
+        const page = await start(BAD_KEY);
+        await says(page, page.box, /bookmark is out of date/);
+        check(true, 'an unknown key is turned away');
+      })(),
+    ]);
+    const titles = await library.evaluate(() => fetch('/books/api/library').then(r => r.json()).then(b => b.map(x => x.title).sort()));
+    check(titles.join() === [DIRECT, STRICT].map(id => `Made-up Story ${id}`).join(), 'the library has those two stories, not the cancelled one');
     code = 0;
   } catch (e) {
     console.log('FAILED: ' + e.message);

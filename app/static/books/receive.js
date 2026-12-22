@@ -1,7 +1,8 @@
 (() => {
   "use strict";
 
-  // Opened by the "Import to Library" bookmarklet (see library.js) on a story's site. Relays
+  // Opened from the "Import to Library" bookmarklet (see library.js) on a story's site that won't let
+  // it reach the library itself, and by bookmarks saved before it could. Relays
   // between it and the importer: the importer names the pages it still needs, the bookmarklet
   // fetches them, and this sends them back until the book can be built.
   const SITES = /^https:\/\/([\w-]+\.)*(royalroad\.com|spacebattles\.com|sufficientvelocity\.com|questionablequesting\.com)$/;

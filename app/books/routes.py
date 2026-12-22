@@ -78,16 +78,42 @@ def library(request: Request):
         return _login("/books")
     # The translator spends the owner's Claude plan, so its link shows only past the password too.
     translate = bool(auth.PASSWORD) and auth.authorized(request)
-    return HTMLResponse(pages.library(user, translate), headers=auth.PRIVATE_HEADERS)
+    return HTMLResponse(pages.library(user, store.import_key(user), translate), headers=auth.PRIVATE_HEADERS)
 
 
 @router.get("/receive")
 def receive(request: Request):
-    """Opened by the bookmarklet on a Royal Road page; takes the pages it fetched."""
+    """Opened from the bookmarklet where a site's CSP keeps it from /bookmarklet; takes the pages it fetched."""
     user = current_user(request)
     if not user:
         return _login("/books/receive")
     return HTMLResponse(pages.receive(user), headers=auth.PRIVATE_HEADERS)
+
+
+@router.post("/bookmarklet")
+async def bookmarklet(request: Request):
+    """The bookmarklet's import, called from the story's own page: rounds of `importer.gather`, then
+    how the job is going. Cookies don't cross sites, so its key says whose library, and any site may
+    call this since the key is all that counts."""
+    def answer(data: dict, status: int = 200) -> JSONResponse:
+        return JSONResponse(data, status, headers={**auth.PRIVATE_HEADERS, "Access-Control-Allow-Origin": "*"})
+
+    body = await request.body()
+    if len(body) > MAX_UPLOAD:
+        return answer({"detail": "That story is too large."}, 413)
+    try:
+        data = json.loads(body)
+        user = store.import_user(data.get("key"))
+        if not user:
+            return answer({"detail": "This bookmark is out of date. Replace it with the one in your library."}, 401)
+        if job_id := data.get("job"):
+            job = next((j for j in importer.jobs_for(user) if j["id"] == job_id), None)
+            return answer({"job": job and {k: job[k] for k in ("status", "title", "error", "update", "new")}})
+        return answer(await run_in_threadpool(importer.gather, user, data.get("url"), data.get("session"), data.get("pages")))
+    except (ValueError, AttributeError):
+        return answer({"detail": "The bookmark sent something unexpected. Try it again."}, 400)
+    except importer.ImportFailed as e:
+        return answer({"detail": str(e)}, 400)
 
 
 SW_SOURCE = (Path(__file__).parent.parent / "static" / "books" / "sw.js").read_text()

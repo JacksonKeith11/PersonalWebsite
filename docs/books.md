@@ -24,15 +24,18 @@ Read this before changing `app/books/` or `app/static/books/`.
   background thread, with requests a second apart. Jobs live in memory, so a restart drops
   unfinished ones.
 - **The bookmarklet:** Royal Road and SpaceBattles block the server, so stories also come in
-  through the "Import to Library" bookmarklet (`grab` in `library.js`). It opens `/books/receive`
-  (`receive.js`) as a popup. The server's parsers run on pages the reader's browser fetched;
-  `importer.gather` replies with the URLs it still needs, and the browser fetches those and sends
-  them back, round after round.
-  Browsers may block the popup, since using a bookmark isn't always counted as a click; the
-  bookmarklet then puts its own "Import to Library" button on the story's page, and that click opens
-  it. The bookmark holds a copy of `grab`, so **a change to `grab` reaches a reader only when they
-  replace their bookmark**: tell them. `tools/books-bookmarklet-check.js --serve` runs an import both
-  ways against a made-up Royal Road page.
+  through the "Import to Library" bookmarklet (`grab` in `library.js`). It runs on the story's own
+  page, in a box it draws there. The server's parsers run on pages the reader's browser fetched:
+  `importer.gather` replies with the URLs it still needs, and the browser fetches those and posts
+  them to `/books/bookmarklet`, round after round. It opens no window, since iOS Safari blocks
+  popups there even from a tap. Cookies don't cross sites, so the bookmark carries a key
+  (`store.import_key`) that can only import; never put the username in it, since that opens the
+  library and the site's scripts could read it. If the site's CSP stops the post, the box offers a
+  plain link to `/books/receive` (`receive.js`), which relays between the two tabs; bookmarks saved
+  before the key existed use that page too.
+  **A change to `grab` reaches a reader only when they replace their bookmark**: tell them.
+  `tools/books-bookmarklet-check.js --serve` runs imports on a made-up Royal Road page, in Chromium
+  only; Safari has to be tried by hand.
 - **Updating a book:** importing a story already in that reader's library updates the book in place
   ("Check for new chapters" in the ⋯ menu). Chapters it already has are copied from its EPUB.
   `rev` in `book.json` counts updates and versions every chapter, image and audio URL (`?v=<rev>`).

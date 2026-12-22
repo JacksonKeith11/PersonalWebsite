@@ -82,15 +82,17 @@
     // Settings
     r.model = modelSelect(p.model);
     r.target = el("input", { type: "number", min: 1, inputmode: "numeric", placeholder: "whole book", value: p.target || "" });
+    r.review = el("input", { type: "checkbox", checked: !!p.review });
     const save = el("button", { className: "btn primary", type: "submit", textContent: "Save" });
     const del = el("button", { className: "btn danger", type: "button", textContent: "Delete translation" });
     const form = el("form", { className: "settings" },
       el("label", {}, "Model ", r.model),
       el("label", {}, "Stop after chapter ", r.target),
+      el("label", { className: "check" }, r.review, " Check each chapter's meaning"),
       save);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      change(p.id, { model: r.model.value, target: r.target.value ? Number(r.target.value) : null }, "Saved");
+      change(p.id, { model: r.model.value, target: r.target.value ? Number(r.target.value) : null, review: r.review.checked }, "Saved");
     });
     del.addEventListener("click", async () => {
       if (!confirm("Delete this translation's progress? The English book stays in your library.")) return;
@@ -104,19 +106,23 @@
       }
     });
     const settings = el("details", {}, el("summary", { textContent: "Settings" }), form,
-      el("p", { className: "hint", textContent: "A new model applies to chapters not yet translated. Lighter models use less of the plan." }), del);
+      el("p", { className: "hint", textContent: "A new model applies to chapters not yet translated. Lighter models use less of the plan." }),
+      el("p", { className: "hint", textContent: "Checking the meaning compares each new chapter with the Chinese once it's done and redoes any sentence that says something else. It adds one or two requests per chapter, so it uses more of the plan." }), del);
 
     // Glossary
     r.gloss = el("div", { className: "gloss" });
     r.edits = el("p", { className: "hint" });
-    const glossary = el("details", {}, el("summary", { textContent: "Glossary" }), r.edits, r.gloss);
+    r.shared = el("ul", { className: "hint" });
+    r.sharedBox = el("details", { hidden: true }, el("summary", { textContent: "Worth a look" }),
+      el("p", { className: "hint", textContent: "Different Chinese terms with the same English. That's fine when they mean the same thing; if not, change one." }), r.shared);
+    const glossary = el("details", {}, el("summary", { textContent: "Glossary" }), r.edits, r.sharedBox, r.gloss);
     glossary.addEventListener("toggle", () => glossary.open && loadGlossary(p.id));
 
     // What the checks still flagged in translated chapters
     r.warnSummary = el("summary", { textContent: "Warnings" });
     r.warnList = el("div", { className: "warnings" });
     r.warnings = el("details", {}, r.warnSummary,
-      el("p", { className: "hint", textContent: "Problems the checks still found after one repair, such as a glossary name not used in any form. The chapters were kept. If a different word is right there, add it to the term's \"Also accept\" in the glossary; otherwise check the wording in the reader. [0] is the title, [1] the first paragraph." }),
+      el("p", { className: "hint", textContent: "Problems the checks still found after one repair, such as a glossary name not used in any form, or a paragraph left out as an author's note. The chapters were kept. If a different word is right there, add it to the term's \"Also accept\" in the glossary; otherwise check the wording in the reader. [0] is the title, [1] the first paragraph of the Chinese; the reader joins some paragraphs, so it can be a few behind." }),
       r.warnList);
     r.warnings.addEventListener("toggle", () => r.warnings.open && loadWarnings(p.id));
 
@@ -141,7 +147,7 @@
     const total = s.chapters || 0;
     const done = s.translated || 0;
     r.bar.firstChild.style.width = total ? `${(100 * done) / total}%` : "0";
-    r.count.textContent = total ? `${done} of ${total} chapters translated` + (s.stale ? ` · ${s.stale} to redo after glossary changes` : "") : "Reading the book…";
+    r.count.textContent = total ? `${done} of ${total} chapters translated` + (s.stale ? ` · ${s.stale} to redo after glossary or translator changes` : "") : "Reading the book…";
     r.state.textContent = stateLine(p);
     r.state.classList.toggle("err", s.state === "error" && !p.paused);
     r.pause.textContent = p.paused ? "Resume" : "Pause";
@@ -161,6 +167,10 @@
     r.warnKey = warnKey;
     r.edits.textContent = p.pending_edits ? `${p.pending_edits} glossary change(s) waiting; they apply before the next chapter starts.` : "Tap a term to change its English. Chapters using it are translated again.";
     if (document.activeElement !== r.model) r.model.value = p.model;
+    const shared = s.glossary_notes || [];
+    r.sharedBox.hidden = !shared.length;
+    r.shared.replaceChildren(...shared.map((t) => el("li", { textContent: t })));
+    if (document.activeElement !== r.review) r.review.checked = !!p.review;
     if (document.activeElement !== r.target) r.target.value = p.target || "";
 
     const lines = (s.log || []).slice().reverse();
@@ -233,7 +243,7 @@
   function term(id, t) {
     const li = el("li", { className: "term" });
     const show = () => {
-      const meta = [t.category, t.status === "confirmed" ? "set by you" : t.status === "seed" ? "starting list" : null, t.freq ? `×${t.freq}` : null, t.accept?.length ? `also: ${t.accept.join(", ")}` : null];
+      const meta = [t.contextual ? "also an ordinary word" : t.category, t.status === "confirmed" ? "set by you" : t.status === "seed" ? "starting list" : null, t.freq ? `×${t.freq}` : null, t.accept?.length ? `also: ${t.accept.join(", ")}` : null];
       li.replaceChildren(
         el("button", { type: "button", className: "term-row" },
           el("span", { className: "zh", lang: "zh", textContent: t.zh }),
@@ -245,9 +255,11 @@
       const en = el("input", { value: t.en, required: true });
       const note = el("input", { value: t.note || "", placeholder: "Note for the translator (optional)" });
       const accept = el("input", { value: (t.accept || []).join(", "), placeholder: "Also accept, e.g. pence (optional)" });
+      const contextual = el("input", { type: "checkbox", checked: !!t.contextual });
       const form = el("form", { className: "term-edit" },
         el("span", { className: "zh", lang: "zh", textContent: t.zh }),
         el("label", {}, "English", en), el("label", {}, "Note", note), el("label", {}, "Also accept", accept),
+        el("label", { className: "check" }, contextual, " Also an ordinary word: use this English only for the name or title"),
         el("small", { className: "hint", textContent: "Plurals and other grammatical forms already count. Also accept: other words the check should count as this one, separated by commas." }),
         el("div", { className: "actions" },
           el("button", { className: "btn primary", type: "submit", textContent: "Save" }),
@@ -259,7 +271,8 @@
         t.note = note.value.trim();
         t.status = "confirmed";
         t.accept = accept.value.split(",").map((a) => a.trim()).filter(Boolean);
-        edit(id, { zh: t.zh, en: t.en, note: t.note, accept: t.accept });
+        t.contextual = contextual.checked;
+        edit(id, { zh: t.zh, en: t.en, note: t.note, accept: t.accept, contextual: t.contextual });
         show();
       });
       li.replaceChildren(form);

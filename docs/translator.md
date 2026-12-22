@@ -28,8 +28,9 @@ are done.
 - **The page** (`routes.py`, `page.py`, `translate.js`) polls `/books/translate/api/state` every 5 s
   while visible. Per project: progress, what the worker is doing, Pause/Resume, Read (the English
   book), Try again (shown after failures, errors and during a limit wait, where it ends the wait),
-  settings (translate model, stop after chapter N, delete), the glossary (search, change a
-  rendering, mark "not a term", add a term), each translated chapter's warnings (from
+  settings (translate model, stop after chapter N, check each chapter's meaning, delete), the
+  glossary (search, change a rendering, mark "not a term" or "also an ordinary word", add a term,
+  and "Worth a look": terms sharing one English word), each translated chapter's warnings (from
   `warnings.json`, loaded when opened), skipped chapters with the reason, and the worker's recent log.
 - **Files:** `projects.py`'s docstring is the map of `data/translator/<id>/`. The web side writes only
   `project.json` and `edits/`; the worker writes `status.json`, `glossary.json` and the SQLite store,
@@ -58,8 +59,37 @@ are done.
   book is titled "<source title> (English)" and starts with an empty glossary; it works, with a
   brief that describes the wrong book.
 
+- **A new version brings old projects up to date itself.** `Run.upgrade` runs once per version of
+  each thing (marks in the store's `meta` table): it repairs the stored source text
+  (`MEND_VERSION`) and loads the starting glossary again (by the file's hash), skipping any term
+  the reader set. So a correction for everyone's *Lord of the Mysteries* goes in
+  `lotmtl/seeds/lotm-seed.tsv`. A new `TRANSLATE_VERSION` or a changed term does the rest: the
+  chapters become stale and are redone, ten per chunk alongside new ones, in book order.
+- **The meaning check is opt-in** (`review` in `project.json`), since it adds one or two requests a
+  chapter. It isn't in the translate key: switching it on redoes nothing, and applies to chapters
+  translated from then on.
+
 ## Gotchas
 
+- **The owner's source EPUB is damaged,** which `lotmtl/mend.py` works around. It went through
+  GB2312, so 祂 (a god's pronoun) and other characters it lacks became a half-width `?`: about
+  2,600, now marked □, which the prompts explain. In 63 paragraphs a byte was lost too, and the
+  rest of the line was read half a character out of step; putting it back recovers most of it.
+  A clean EPUB would still be better, but it means starting a new translation.
+- **Contextual terms.** 观众 is the Sequence Spectator, but also a cinema's audience. Insisting on a
+  rendering there made the repair write "a Spectator in a cinema". A term in category `contextual`
+  is shown to the translator as the name or title only, and isn't checked. Mark sparingly: only when
+  the ordinary sense needs a different English word. A first version of the prompt asked for any
+  ordinary word and got 42 terms, East Borough and Giant among them; asked this way it gets four.
+- **Word boundaries** (`glossary.Binding`) are judged from the whole book's character pairs, so 红月
+  isn't found in 绯红月光, nor 道格 (Doug) in 知道格斗. It takes 2-3 s to build, once per store.
+- **Chapters are prepared as they start,** not all at once, because each prompt carries the end of the
+  previous chapter's English, which may have been translated seconds earlier.
+- **Omissions are reported.** `<omit>` is for author's notes, but it once hid a dropped footnote and a
+  merged paragraph. Each now gets a second opinion in the repair round, then a warning.
+- **Paragraph numbers in warnings count the Chinese.** The export joins a lead-in (He said,) to the
+  speech after it, so the reader has fewer paragraphs. Glossary notes stay out of the book: they
+  give the story away.
 - **Why the look-ahead.** The extractor reads one chapter at a time on low effort and misses names
   that only stand out when they come up again. Without it, deciding the terms a later chunk turned
   up made earlier chapters stale: in the first real run, 5 of the first 15 chapters were translated
@@ -107,6 +137,7 @@ are done.
 `python3 tools/translator-check.py` (in `check-all.sh`, a few seconds): an invented Chinese EPUB in a
 scratch library, a scripted model in place of Claude, the real routes and worker. It covers the
 gates, starting, the whole pipeline into the library, a glossary edit redoing exactly the chapters
-that use the term in the same library book, pausing, a stop chapter, a usage limit, a chapter
+that use the term in the same library book, a damaged source file, bringing an older project up to
+date, contextual terms, omissions, the meaning check, pausing, a stop chapter, a usage limit, a chapter
 skipped after two failures and Try again, deleting, and the page being off without a password.
 The real image: `docker build -f Dockerfile.translator .` then `docker run --rm <image> claude --version`.

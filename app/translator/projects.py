@@ -73,6 +73,7 @@ def create(owner: str, book_id: str, title: str) -> dict:
     project = {
         "id": pid, "owner": owner, "book_id": book_id, "title": title, "created": time.time(),
         "paused": False, "deleted": False, "target": None, "model": next(iter(MODELS)), "retry": 0,
+        "review": False,
     }
     save(project)
     return project

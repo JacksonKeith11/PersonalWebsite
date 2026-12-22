@@ -58,6 +58,8 @@
 .translate .term-edit .actions { margin-top: 0; }
 .translate .term-edit label { display: flex; flex-direction: column; align-items: stretch; gap: 2px; margin: 0; font-size: 0.85rem; color: var(--muted); }
 .translate .term-edit label input { flex: none; width: 100%; }
+.translate form label.check, .translate .term-edit label.check { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
+.translate form label.check input, .translate .term-edit label.check input { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; }
 .translate .add-term { display: flex; gap: 8px; margin-top: 12px; }
 .translate .add-term input { flex: 1; }
 .translate .failed { margin-top: 10px; color: #a33; font-size: 0.9rem; }
@@ -75,5 +77,6 @@
   .translate .card { padding: 14px; }
   .translate form label { flex-direction: column; align-items: stretch; gap: 4px; }
   .translate form label input, .translate form label select { flex: none; }
+  .translate form label.check { flex-direction: row; align-items: center; gap: 8px; }
   .translate .add-term { flex-wrap: wrap; }
 }

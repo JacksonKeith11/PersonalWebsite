@@ -19,6 +19,7 @@ import os
 import shutil
 import threading
 import time
+from pathlib import Path
 
 from app.books import epub
 from app.books import store as books
@@ -26,10 +27,12 @@ from app.books import store as books
 from . import projects
 from .lotmtl.cli import SEED, load_tsv
 from .lotmtl.config import Config
-from .lotmtl.decide import decide
+from .lotmtl.decide import audit, decide
 from .lotmtl.epub_in import classify, read_epub
-from .lotmtl.export import write_epub
+from .lotmtl.export import EXPORT_VERSION, write_epub
+from .lotmtl.glossary import CONTEXTUAL, consistency_problems
 from .lotmtl.llm import BackendSetupError, ClaudeCodeBackend, ModelError, UsageLimitError
+from .lotmtl.mend import MEND_VERSION, mend
 from .lotmtl.runner import DEFAULT_LIMIT_WAIT, run_direct
 from .lotmtl.stages import label, make_stage, recheck_warnings, recount_terms
 from .lotmtl.store import TERM_ACTIVE, Store, Term
@@ -103,6 +106,7 @@ class Run:
         cfg.models["translate"] = project.get("model") if project.get("model") in projects.MODELS \
             else next(iter(projects.MODELS))
         cfg.effort = dict(EFFORT)
+        cfg.review = bool(project.get("review"))
         cfg.claude_bin, cfg.wait_on_limit, cfg.concurrency = CLAUDE_BIN, False, 1
         return cfg
 
@@ -130,6 +134,8 @@ class Run:
                         t.status = "confirmed"
                     if "note" in e:
                         t.note = str(e["note"]).strip()
+                    if "contextual" in e and e["contextual"] != (t.category == CONTEXTUAL):
+                        t.category = CONTEXTUAL if e["contextual"] else "other"
                     if "accept" in e:
                         t.accept = [str(a).strip() for a in e["accept"] if str(a).strip()]
                     self.log(f"glossary: {zh} = {t.en}"
@@ -150,12 +156,15 @@ class Run:
         terms.sort(key=lambda t: (-t.freq, t.zh))
         projects.write_json(self.dir / "glossary.json", [
             {"zh": t.zh, "en": t.en, "status": t.status, "category": t.category, "note": t.note,
-             "freq": t.freq, "review": t.review, "accept": t.accept or []} for t in terms])
+             "freq": t.freq, "review": t.review, "accept": t.accept or [],
+             "contextual": t.category == CONTEXTUAL} for t in terms])
+        self.set(glossary_notes=consistency_problems(terms))
 
     # -------------------------------------------------------------------- work
 
     def ingest(self, project: dict) -> bool:
         if self.store.chapters(kinds=("chapter", "extra", "note")):
+            self.upgrade(project)
             return True
         src = books.BOOKS_DIR / project["book_id"] / "book.epub"
         if not src.exists():
@@ -166,13 +175,32 @@ class Run:
             self.set(state="error", error="No Chinese chapters found in the source book.")
             return False
         self.store.replace_chapters(chapters)
-        if LOTM in project["title"]:
-            n = load_tsv(self.store, SEED, default_status="seed")
-            self.log(f"loaded {n} starting glossary entries")
+        self.upgrade(project)
         story = [c for c in chapters if c.kind != "note"]
         self.log(f"read {len(story)} chapters from the source book")
         self.write_glossary()
         return True
+
+    def upgrade(self, project: dict) -> None:
+        """Bring the store up to date with this version of the translator: the repair of a
+        damaged source text, and the starting glossary. Each runs once per version, on a new
+        project and on one begun before it. A term the reader set is never touched."""
+        if self.store.meta("mended") != MEND_VERSION:
+            chapters = self.store.chapters(kinds=("chapter", "extra", "note"))
+            fixed = mend(chapters)
+            if fixed.lost or fixed.garbled:
+                self.store.replace_chapters(chapters)
+                self.log(f"the source file is damaged: marked {fixed.lost} lost characters and partly "
+                         f"recovered {len(fixed.garbled)} garbled paragraphs")
+            self.store.set_meta("mended", MEND_VERSION)
+        if LOTM in project["title"]:
+            sig = hashlib.sha256(Path(SEED).read_bytes()).hexdigest()
+            if self.store.meta("seeded") != sig:
+                n = load_tsv(self.store, SEED, default_status="seed", keep=("confirmed",))
+                recount_terms(self.store)
+                self.store.set_meta("seeded", sig)
+                self.log(f"starting glossary: {n} entries added or corrected")
+                self.write_glossary()
 
     def targets(self, project: dict) -> list:
         target = project.get("target")
@@ -242,7 +270,7 @@ class Run:
             self.quiet = mtime
             return False
 
-        work = new + stale
+        work = sorted(new + stale, key=lambda c: c.seq)   # each chapter follows on from the last
         upto = max(c.seq for c in work)
         scope = [c for c in chapters if c.seq <= upto]
         ahead = scope + [c for c in chapters if c.seq > upto][:LOOKAHEAD]
@@ -263,11 +291,17 @@ class Run:
         if self.should_stop():
             raise Stop()
         waiting = [t for t in self.store.terms(["candidate"]) if t.freq >= 2]
-        if not waiting:
-            return
-        self.set(state="working", stage="decide", detail=f"Choosing English for {len(waiting)} new term(s)")
+        self.set(state="working", stage="decide",
+                 detail=f"Choosing English for {len(waiting)} new term(s)" if waiting else "Checking the glossary")
+        decided = 0
         try:
-            stats = decide(cfg, self.store, backend, log=self.log)
+            if waiting:
+                decided = decide(cfg, self.store, backend, log=self.log).decided
+            looked = audit(cfg, self.store, backend)   # no requests when there's nothing new to ask
+            for line in looked.renamed:
+                self.log(f"glossary: {line}")
+            if looked.contextual:
+                self.log(f"glossary: also ordinary words, so no longer insisted on: {', '.join(looked.contextual)}")
         except UsageLimitError as e:
             raise Limit(e.reset_at)
         except ModelError as e:
@@ -275,13 +309,13 @@ class Run:
             return
         finally:
             self.write_glossary()
-        if stats.decided:
-            self.log(f"{stats.decided} new glossary entr{'y' if stats.decided == 1 else 'ies'}")
+        if decided:
+            self.log(f"{decided} new glossary entr{'y' if decided == 1 else 'ies'}")
 
     def recheck(self) -> None:
         """Recompute saved warnings when the checks or the glossary changed since they were
         made (accepting a form, say). No model calls, and nothing is translated again."""
-        terms = sorted((t.zh, t.en or "", t.status, tuple(t.accept or [])) for t in self.store.terms(TERM_ACTIVE))
+        terms = sorted((t.zh, t.en or "", t.status, t.category, tuple(t.accept or [])) for t in self.store.terms(TERM_ACTIVE))
         sig = hashlib.sha256(repr((CHECK_VERSION, terms)).encode()).hexdigest()
         if sig == self.status.get("checked_with"):
             return
@@ -317,9 +351,10 @@ class Run:
         seqs = [c.seq for c in everything if c.seq in done]
         if not seqs:
             return
-        terms = sorted((t.zh, t.en or "", t.note) for t in self.store.terms(TERM_ACTIVE))
+        terms = sorted((t.zh, t.en or "") for t in self.store.terms(TERM_ACTIVE))
         total = len(self.targets(project))
-        sig = hashlib.sha256(repr(([(s, done[s]["key"]) for s in seqs], terms, total)).encode()).hexdigest()
+        sig = hashlib.sha256(repr((EXPORT_VERSION, [(s, done[s]["key"]) for s in seqs], terms,
+                                   total)).encode()).hexdigest()
         book_id = self.status.get("book_id")
         alive = book_id and books.book_dir(book_id)
         if alive and sig == self.status.get("published_sig") and not force:

@@ -64,10 +64,11 @@ def _view(project: dict) -> dict:
     book_id = status.get("book_id")
     english = book_id and books.load_book(book_id)
     return {
-        **{k: project.get(k) for k in ("id", "book_id", "title", "created", "paused", "target", "model")},
+        **{k: project.get(k) for k in ("id", "book_id", "title", "created", "paused", "target", "model", "review")},
         "status": {k: status.get(k) for k in (
             "state", "stage", "detail", "error", "waiting_until", "chapters", "translated", "stale",
-            "failed", "published", "published_count", "log", "updated", "warned", "warnings")},
+            "failed", "published", "published_count", "log", "updated", "warned", "warnings",
+            "glossary_notes")},
         "english": {"id": book_id, "rev": english.get("rev", 0)} if english else None,
         "pending_edits": edits,
     }
@@ -122,6 +123,8 @@ async def change(pid: str, request: Request, user: str = Depends(require)):
         if body["model"] not in projects.MODELS:
             raise HTTPException(400, "Unknown model")
         project["model"] = body["model"]
+    if "review" in body:
+        project["review"] = bool(body["review"])
     if body.get("retry"):
         project["retry"] = project.get("retry", 0) + 1
     projects.save(project)
@@ -162,6 +165,8 @@ async def edit_glossary(pid: str, request: Request, user: str = Depends(require)
         edit = {"zh": zh, "en": en}
         if "note" in body:
             edit["note"] = str(body["note"]).strip()[:300]
+        if "contextual" in body:
+            edit["contextual"] = bool(body["contextual"])   # also an ordinary word: don't insist
         if "accept" in body:
             # Other forms the check counts as this rendering (pence for penny).
             accept = body["accept"]

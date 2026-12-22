@@ -53,6 +53,7 @@ run "Overlords: rules, fights, bots" python3 tools/overlords-check.py
 run "Punchline: pretend games"     python3 tools/punchline-check.py
 run "Punchline: TV and three phones" node tools/punchline-smoke.js --serve
 run "Game relay: rooms and routing"  python3 tools/gamerelay-check.py
+run "Books: import bookmarklet"        node tools/books-bookmarklet-check.js --serve
 run "Translator: pipeline, library"  python3 tools/translator-check.py
 run "Overlords: in two browsers"     node tools/overlords-smoke.js --serve
 run "Overlords: on a phone"         node tools/overlords-phone.js --serve

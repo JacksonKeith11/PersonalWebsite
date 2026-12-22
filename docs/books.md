@@ -28,6 +28,11 @@ Read this before changing `app/books/` or `app/static/books/`.
   (`receive.js`) as a popup. The server's parsers run on pages the reader's browser fetched;
   `importer.gather` replies with the URLs it still needs, and the browser fetches those and sends
   them back, round after round.
+  Browsers may block the popup, since using a bookmark isn't always counted as a click; the
+  bookmarklet then puts its own "Import to Library" button on the story's page, and that click opens
+  it. The bookmark holds a copy of `grab`, so **a change to `grab` reaches a reader only when they
+  replace their bookmark**: tell them. `tools/books-bookmarklet-check.js --serve` runs an import both
+  ways against a made-up Royal Road page.
 - **Updating a book:** importing a story already in that reader's library updates the book in place
   ("Check for new chapters" in the ⋯ menu). Chapters it already has are copied from its EPUB.
   `rev` in `book.json` counts updates and versions every chapter, image and audio URL (`?v=<rev>`).
@@ -72,6 +77,8 @@ Read this before changing `app/books/` or `app/static/books/`.
 
 ## Gotchas
 
+- **Never pass `setTimeout` a very negative delay.** Browsers wrap it to 32 bits, so `1000 - Date.now()`
+  is either no wait or up to 25 days, alternating every 25 days. It hung the bookmarklet's first fetch.
 - **Bump `ASSET_VERSION`** in `pages.py` when changing any `app/static/books/` file (`python3
   tools/bump-version.py app/static/books` does it). Cloudflare caches `/static`, and the service
   worker keys its shell cache on that version.

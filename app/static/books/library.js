@@ -433,45 +433,78 @@
     const fail = (m) => alert("Import to Library: " + m);
     const sites = /(^|\.)(royalroad\.com|spacebattles\.com|sufficientvelocity\.com|questionablequesting\.com)$/;
     if (!sites.test(location.hostname)) return fail("open a story on Royal Road, SpaceBattles, Sufficient Velocity or Questionable Questing first.");
-    const win = window.open(origin + "/books/receive", "books-receive", "popup,width=480,height=320");
-    if (!win) return fail("allow pop-ups for this site and try again.");
-    const send = (msg) => win.postMessage(msg, origin);
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    // The parsers don't need scripts and the like, except Royal Road's chapter list and story details.
-    const trim = (html) => {
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      for (const el of doc.querySelectorAll("script, noscript, svg, iframe, link, template")) {
-        if (el.type !== "application/ld+json" && !/window\.chapters\s*=/.test(el.textContent)) el.remove();
-      }
-      return doc.documentElement.outerHTML;
+    const open = () => window.open(origin + "/books/receive", "books-receive", "popup,width=480,height=320");
+    // Some browsers don't count using a bookmark as a click, and block the popup. A click on the
+    // page itself does count, so ask for one. (Styled from script: the site's CSP may bar the rest.)
+    const ask = () => {
+      const id = "import-to-library";
+      const old = document.getElementById(id);
+      if (old) old.remove();
+      const box = document.createElement("div");
+      box.id = id;
+      box.style.cssText = "all:initial;position:fixed;z-index:2147483647;top:16px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:12px;border-radius:10px;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.45)";
+      const button = (text, colors, onclick) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.style.cssText = "all:initial;box-sizing:border-box;min-height:44px;padding:0 16px;border-radius:8px;font:600 16px system-ui,sans-serif;white-space:nowrap;cursor:pointer;" + colors;
+        b.addEventListener("click", onclick);
+        box.append(b);
+        return b;
+      };
+      const go = button("Import to Library", "background:#1f5fae;color:#fff", () => {
+        const win = open();
+        if (!win) return fail(`your browser is blocking pop-ups from ${location.hostname}. Allow them in its settings, then try again.`);
+        box.remove();
+        relay(win);
+      });
+      button("Cancel", "background:#eee;color:#222", () => box.remove());
+      document.body.append(box);
+      go.focus();
     };
-    let last = 0;
-    let busy = false;
-    addEventListener("message", async (e) => {
-      if (e.source !== win || e.origin !== origin) return;
-      if (e.data === "ready") return send({ type: "start", url: location.href });
-      if (!e.data || e.data.type !== "need" || busy) return;
-      busy = true;
-      try {
-        const pages = {};
-        for (const [i, url] of e.data.urls.entries()) {
-          if (win.closed) return;
-          send({ type: "progress", done: i, total: e.data.urls.length });
-          await wait(last + 1000 - Date.now());
-          last = Date.now();
-          // Always this site: the server's link may name another of its hostnames (www. or not).
-          const u = new URL(url);
-          const r = await fetch(u.pathname + u.search, { credentials: "include" });
-          if (!r.ok) throw new Error(`${location.hostname} returned an error (${r.status}).`);
-          pages[url] = trim(await r.text());
+    const relay = (win) => {
+      const send = (msg) => win.postMessage(msg, origin);
+      // Never negative: browsers wrap a delay to 32 bits, so a very negative one can mean weeks.
+      const wait = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+      // The parsers don't need scripts and the like, except Royal Road's chapter list and story details.
+      const trim = (html) => {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        for (const el of doc.querySelectorAll("script, noscript, svg, iframe, link, template")) {
+          if (el.type !== "application/ld+json" && !/window\.chapters\s*=/.test(el.textContent)) el.remove();
         }
-        send({ type: "pages", pages });
-      } catch (err) {
-        send({ type: "error", message: String((err && err.message) || err) });
-      } finally {
-        busy = false;
-      }
-    });
+        return doc.documentElement.outerHTML;
+      };
+      let last = 0;
+      let busy = false;
+      addEventListener("message", async (e) => {
+        if (e.source !== win || e.origin !== origin) return;
+        if (e.data === "ready") return send({ type: "start", url: location.href });
+        if (!e.data || e.data.type !== "need" || busy) return;
+        busy = true;
+        try {
+          const pages = {};
+          for (const [i, url] of e.data.urls.entries()) {
+            if (win.closed) return;
+            send({ type: "progress", done: i, total: e.data.urls.length });
+            await wait(last + 1000 - Date.now());
+            last = Date.now();
+            // Always this site: the server's link may name another of its hostnames (www. or not).
+            const u = new URL(url);
+            const r = await fetch(u.pathname + u.search, { credentials: "include" });
+            if (!r.ok) throw new Error(`${location.hostname} returned an error (${r.status}).`);
+            pages[url] = trim(await r.text());
+          }
+          send({ type: "pages", pages });
+        } catch (err) {
+          send({ type: "error", message: String((err && err.message) || err) });
+        } finally {
+          busy = false;
+        }
+      });
+    };
+    const win = open();
+    if (win) relay(win);
+    else ask();
   }
 
   const bookmarklet = "javascript:" + encodeURIComponent(`(${grab})(${JSON.stringify(location.origin)})`);

@@ -158,14 +158,14 @@ def warnings(pid: str, user: str = Depends(require)):
     return _json(projects.warnings(pid))
 
 
-def _version(name: str) -> str:
-    return projects.MODELS.get(name) or {"closer": "Closer to the Chinese", "freer": "More natural English"}.get(name, name)
+STYLE_NAMES = {"closer": "Closer to the Chinese", "freer": "More natural English"}
 
 
 def _taste(project: dict) -> dict:
     """The taste test as the page may see it: which version is which only once every pair is judged."""
     pid = project["id"]
     pairs, picks = projects.judged(pid)
+    pairs = [p for p in pairs if p["a_is"] in STYLE_NAMES]   # not the model pairs it once had
     status, wanted, asked = projects.status(pid), projects.taste_wanted(project), project.get("taste", 0)
     to_come = projects.TASTE_ROUND - sum(p["round"] == asked for p in projects.taste(pid)["pairs"]) if wanted else 0
     view = {
@@ -177,16 +177,13 @@ def _taste(project: dict) -> dict:
         "results": None,
     }
     if pairs and not wanted and all(p["id"] in picks for p in pairs):
-        results = []
-        for kind in ("model", "style"):
-            count = taste.tally(pairs, picks, kind)
-            won = taste.winner(count)
-            results.append({"kind": kind, "same": count.pop("same"), "winner": won and _version(won),
-                            "counts": {_version(k): n for k, n in sorted(count.items())}})
-        view["results"] = results
-        view["model"] = _version(project["model"])
+        count = taste.tally(pairs, picks)
+        won = taste.winner(count)
+        view["results"] = {"same": count.pop("same"), "winner": won and STYLE_NAMES[won],
+                           "using": STYLE_NAMES[won or projects.STYLE],
+                           "counts": {STYLE_NAMES[k]: n for k, n in count.items()}}
         for shown, p in zip(view["pairs"], pairs):
-            shown.update(a_is=_version(p["a_is"]), b_is=_version(p["b_is"]))
+            shown.update(a_is=STYLE_NAMES[p["a_is"]], b_is=STYLE_NAMES[p["b_is"]])
     return view
 
 
@@ -208,7 +205,7 @@ async def taste_change(pid: str, request: Request, user: str = Depends(require))
         projects.save(project)
         return _json(_taste(project))
     if body.get("forget"):
-        made["retired"] += [p["id"] for p in view["pairs"] if p["pick"]]
+        made["retired"] += list(made["picks"])
         made["picks"] = {}
     elif "undo" in body:
         if view["results"]:

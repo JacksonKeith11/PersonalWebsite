@@ -94,7 +94,7 @@
     return [
       d.error ? el("p", { className: "notice err", textContent: d.error }) : null,
       el("p", { className: "intro", textContent: `Read ${d.round} short passages from ${d.title}, each in two versions, and pick the one you'd rather read. You won't be told which is which until the end.` }),
-      el("p", { className: "intro", textContent: "Half compare Opus 5.5 with Opus 5.6. The other half compare English that stays close to the Chinese with English that reads more naturally. Chapters translated afterwards follow what you picked." }),
+      el("p", { className: "intro", textContent: "One version stays close to the Chinese, and the other puts natural English first. New chapters use the more natural style unless your picks clearly favor the other. Your picks and reasons also show the translator what you like." }),
       el("div", { className: "actions" }, button("Start", () => send({ more: true }), "btn primary")),
       el("p", { className: "hint", textContent: "The passages come from chapters you've already read, or from the first ten if you've only just begun. Writing them takes a few minutes and about as much of the plan as three or four chapters. It pauses the translation meanwhile." }),
     ].filter(Boolean);
@@ -132,22 +132,16 @@
   }
 
   function results(d) {
-    const block = (r) => {
-      const [[x, nx], [y, ny]] = Object.entries(r.counts);
-      const settled = r.winner ? `You prefer ${r.kind === "model" ? r.winner : r.winner === "Closer to the Chinese" ? "English closer to the Chinese" : "more natural English"}.` : `Too close to call. ${d.round} more passages may settle it.`;
-      return el("section", { className: "card" },
-        el("h2", { textContent: r.kind === "model" ? "Which model" : "Which style" }),
-        el("p", { className: "state" }, el("b", { textContent: settled })),
-        el("p", { className: "count", textContent: `${x}: ${nx} · ${y}: ${ny}${r.same ? ` · About the same: ${r.same}` : ""}` }),
-        r.kind === "model" && r.winner && r.winner !== d.model
-          ? el("p", { className: "hint", textContent: `This book uses ${d.model}. You can change it under Settings on the Translate page, but that also redoes the chapters already translated.` })
-          : r.kind === "model" && r.winner ? el("p", { className: "hint", textContent: "This book already uses it." }) : null);
-    };
+    const r = d.results;
+    const settled = r.winner ? `You prefer ${r.winner === "Closer to the Chinese" ? "English closer to the Chinese" : "more natural English"}.`
+      : `Too close to call. ${d.round} more passages may settle it.`;
     const name = (p) => p.pick.pick === "same" ? "about the same" : p[`${p.pick.pick}_is`];
     return [
       d.error ? el("p", { className: "notice err", textContent: d.error }) : null,
-      ...d.results.filter((r) => Object.keys(r.counts).length === 2).map(block),
-      el("p", { className: "intro", textContent: "Chapters translated from now on follow your picks and reasons. Finished chapters stay as they are." }),
+      el("section", { className: "card" },
+        el("h2", { textContent: settled }),
+        el("p", { className: "count", textContent: Object.entries(r.counts).map(([k, n]) => `${k}: ${n}`).join(" · ") + (r.same ? ` · About the same: ${r.same}` : "") })),
+      el("p", { className: "intro", textContent: `New chapters use this style: ${r.using.toLowerCase().replace("chinese", "Chinese").replace("english", "English")}. They also follow your picks and reasons. Finished chapters stay as they are.` }),
       el("div", { className: "actions" }, button(`Compare ${d.round} more`, () => send({ more: true }), "btn primary"),
         button("Forget my picks", () => confirm("Forget these picks? The translator stops following them.") && send({ forget: true }))),
       el("details", {}, el("summary", { textContent: "What you picked" }),

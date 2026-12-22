@@ -33,10 +33,11 @@ are done.
   and "Worth a look": terms sharing one English word), each translated chapter's warnings (from
   `warnings.json`, loaded when opened), skipped chapters with the reason, and the worker's recent log.
 - **The taste test** (`/books/translate/taste/<id>`, `taste.js`, linked from each project) shows ten
-  passages in two unlabelled versions, and the reader picks. Half compare Opus 5.5 with 5.6
-  (`projects.COMPARED`), half two directions given to the book's own model, closer to the Chinese or
-  more natural English (`lotmtl/taste.py`). The picks and reasons go into the translate and polish
-  prompts of later chapters (`taste.guidance`: the overall lean once it's clear, and three examples).
+  passages in two unlabelled versions, and the reader picks. The versions are two directions given to
+  the book's own model, closer to the Chinese or more natural English (`lotmtl/taste.py`). The picks and reasons go into the translate and polish
+  prompts of later chapters (`taste.guidance`: the style, and three examples). The owner chose more natural English, so that is
+  the style (`projects.STYLE`) until a book's picks clearly favor the other. It once compared Opus 5.5
+  with 5.6 too, until the owner had that taken out; those pairs are hidden, but ones already judged still serve as examples.
 - **Files:** `projects.py`'s docstring is the map of `data/translator/<id>/`. The web side writes only
   `project.json`, `picks.json` and `edits/`; the worker writes `status.json`, `glossary.json`,
   `warnings.json`, `taste.json` and the SQLite store,
@@ -82,8 +83,7 @@ are done.
   every pair is judged, and picks are final after that. Passages come from chapters before the
   reader's place in the English book (or the first ten), and a chapter is only shown examples from
   chapters before it. A lead counts only if guessing would rarely give it (5 of 5, 8 of 10). The
-  picks aren't in the translate key, so they never redo a chapter, and a model win changes no
-  setting: that would redo the whole book, so it's the reader's call.
+  style and the picks aren't in the translate key, so they never redo a chapter.
 - **A taste test comes first.** Asking for one stops a translation after the chapter in flight, and
   works while it's paused (`should_stop`, `Run.taste`). One pair a step, its two versions at once.
   A passage gets its whole chapter as context, so a round costs about 300,000 tokens in and 20,000

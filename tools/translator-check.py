@@ -346,10 +346,15 @@ try:
     view = client.get(api)
     d = view.json()
     pairs = projects.taste(pid)["pairs"]
-    check([p["kind"] for p in pairs] == ["model", "style"] and len(d["pairs"]) == 2 and not d["making"] and
-          set(calls["taste"]) == {"claude-opus-5-5", "claude-opus-5-6"}, "one pair compares the models, one the styles")
+    check(all({p["a_is"], p["b_is"]} == set(taste.STYLES) for p in pairs) and len(d["pairs"]) == 2 and not d["making"]
+          and set(calls["taste"]) == {"claude-opus-5-5"}, "each pair compares the two styles, in the book's own model")
+    # A judged pair from when it also compared models: an example for the translator, not on the page
+    projects.write_json(projects.ROOT / pid / "taste.json", {**projects.taste(pid), "pairs": pairs + [
+        {**pairs[0], "id": "0-1", "a": ["Old pick"], "a_is": "claude-opus-5-5", "b_is": "claude-opus-5-6"}]})
+    projects.write_json(projects.ROOT / pid / "picks.json", {"picks": {"0-1": {"pick": "a", "why": "older"}}, "retired": []})
+    check(len(client.get(api).json()["pairs"]) == 2, "a pair that compared models isn't shown")
     check({run.store.chapter(p["seq"]).gnum for p in pairs} <= {1, 2, 3}, "from chapters before the reader's place")
-    check("_is" not in view.text and "kind" not in view.text and "results" in d and d["results"] is None,
+    check("_is" not in view.text and "results" in d and d["results"] is None,
           "the page isn't told which version is which")
     check(client.post(api, json={"id": "9-9", "pick": "a"}).status_code == 400 and
           client.post(api, json={"id": pairs[0]["id"], "pick": "c"}).status_code == 400, "a pick must be a real one")
@@ -358,15 +363,16 @@ try:
     check(not any(p["pick"] for p in d["pairs"]), "a pick can be undone")
     client.post(api, json={"id": pairs[0]["id"], "pick": "a", "why": "  less\n stiff " + "x" * 300})
     d = client.post(api, json={"id": pairs[1]["id"], "pick": "same"}).json()
-    check([r["winner"] for r in d["results"]] == [None, None] and sum(d["results"][0]["counts"].values()) == 1
-          and d["results"][1]["same"] == 1 and d["pairs"][0]["a_is"].startswith("Opus"), "then the page shows what was picked")
+    check(d["results"]["winner"] is None and sum(d["results"]["counts"].values()) == 1 and d["results"]["same"] == 1
+          and d["results"]["using"] == d["pairs"][0]["a_is" if pairs[0]["a_is"] == "freer" else "b_is"] == "More natural English",
+          "then the page shows what was picked")
     check(client.post(api, json={"undo": pairs[0]["id"]}).status_code == 409, "and the picks are final")
     client.post(f"/books/translate/api/projects/{pid}", json={"paused": False})
     before, calls["style"] = calls["translate"], []
     client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "终章", "en": "Ending"})
     drain(w)
     check(calls["translate"] - before == 1 and len(calls["style"]) == 1 and "Because: less stiff" in calls["style"][0]
-          and "Opus" not in calls["style"][0], "the next chapter translated follows the picks; no other is redone")
+          and "Old pick" in calls["style"][0] and taste.LEAN["freer"] in calls["style"][0] and "opus" not in calls["style"][0].lower(), "the next chapter translated follows the picks; no other is redone")
     d = client.post(api, json={"forget": True}).json()
     check(not d["pairs"] and not taste.guidance(*projects.judged(pid), 99), "forgetting the picks starts afresh")
 

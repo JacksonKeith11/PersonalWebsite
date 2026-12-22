@@ -297,7 +297,7 @@ class Run:
         sm = make_stage("summarize", cfg, self.store)
         self.run(sm, sm.pending(scope), backend, f"Summarizing ({span})")
         tr = make_stage("translate", cfg, self.store)   # sees the newly decided terms
-        tr.style = lambda ch: taste.guidance(*projects.judged(self.id), ch.seq)
+        tr.style = lambda ch: taste.guidance(*projects.judged(self.id), ch.seq, projects.STYLE)
         self.run(tr, tr.pending(work), backend, f"Translating {span}")
         self.write_warnings(chapters)
         self.publish(project, cfg, force=False)
@@ -357,18 +357,13 @@ class Run:
         self.set(state="working", stage="taste", error="", waiting_until=None,
                  detail=f"Writing passages for the taste test ({have + 1} of {projects.TASTE_ROUND})")
         cfg = self.cfg(project)
-        kind = "style" if have % 2 else "model"
-        sides = [(m, m, "") for m in projects.COMPARED] if kind == "model" else \
-            [(name, cfg.models["translate"], how) for name, how in taste.STYLES.items()]
+        sides = list(taste.STYLES)
         random.shuffle(sides)
-        work = []
-        for _, model, how in sides:
-            cfg.models["translate"] = model
-            stage = make_stage("translate", cfg, self.store)
-            work.append((stage, stage.prepare(ch, style=how), []))
+        stage = make_stage("translate", cfg, self.store)
+        work = [(stage.prepare(ch, style=taste.STYLES[name]), []) for name in sides]
         try:
             with ThreadPoolExecutor(2) as pool:
-                a, b = pool.map(lambda w: w[0].passage(w[1], first, last, backend, w[2]), work)
+                a, b = pool.map(lambda w: stage.passage(w[0], first, last, backend, w[1]), work)
             if a == b:
                 raise ModelError("both versions came out the same")
         except UsageLimitError as e:
@@ -382,14 +377,14 @@ class Run:
                 return end("The passages kept failing, so this round stopped early.")
             return save(failed=failed)
         finally:
-            for stage, _, usage in work:
+            for _, usage in work:
                 for u in usage:
                     self.store.log_usage("taste", stage.model, u, batch=False)
         zh = ([ch.title] + ch.paras)[first:last + 1]
         data["pairs"].append({
-            "id": f"{asked}-{have + 1}", "round": asked, "kind": kind, "seq": ch.seq, "label": label(ch),
+            "id": f"{asked}-{have + 1}", "round": asked, "seq": ch.seq, "label": label(ch),
             "first": first, "last": last, "zh": zh, "a": taste.printed(zh, a), "b": taste.printed(zh, b),
-            "a_is": sides[0][0], "b_is": sides[1][0]})
+            "a_is": sides[0], "b_is": sides[1]})
         save(failed=0)
 
     def readable(self) -> list:

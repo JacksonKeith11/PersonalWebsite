@@ -38,7 +38,7 @@ MODELS = {
     "claude-sonnet-5-5": "Sonnet 5.5",
     "claude-haiku-5-5": "Haiku 5.5",
 }
-COMPARED = ("claude-opus-5-5", "claude-opus-5-6")   # the two models the taste test compares
+STYLE = "freer"    # a key of lotmtl.taste.STYLES: how to write until the reader's picks clearly favor another
 TASTE_ROUND = 10   # pairs made each time the reader asks (project.json counts the asks in "taste")
 CHUNK = 10  # chapters taken through every stage before the library copy is updated
 

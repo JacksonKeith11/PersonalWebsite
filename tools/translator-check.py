@@ -276,6 +276,11 @@ try:
     run.store.set_meta("mended", "")
     old = run.store.chapter(seq["终章"])
     old.paras[2] = old.paras[2].replace("□", "?")
+    old.paras.insert(1, "请记住本书首发域名：。手机版阅读网址：")
+    data = run.store.output_data("translate", old.seq)
+    data["paras"].insert(2, "Remember this website!")
+    run.store.update_output_data("translate", old.seq, data)
+    run.store.set_meta("cleaned", "")
     run.store.replace_chapters([old if c.seq == old.seq else c
                                 for c in run.store.chapters(kinds=("chapter", "extra", "note"))])
     with run.store.tx() as c:
@@ -289,6 +294,8 @@ try:
     check(run.store.term("守灯会").status == "decided" and drain(w)
           and calls["translate"] - before == 5, "an older project is taken up again, every chapter")
     check(run.store.chapter(seq["终章"]).paras[2].startswith("□"), "its source text is mended")
+    check(len(run.store.chapter(seq["终章"]).paras) == 4 and "Remember this website!" not in
+          run.store.output_data("translate", seq["终章"])["paras"], "and the adverts in it are taken out")
     entry = next(t for t in projects.glossary(pid) if t["zh"] == "守灯会")
     check(entry["contextual"], "its terms that are also ordinary words are marked")
 

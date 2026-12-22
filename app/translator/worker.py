@@ -25,6 +25,7 @@ from app.books import epub
 from app.books import store as books
 
 from . import projects
+from .lotmtl.clean import CLEAN_VERSION
 from .lotmtl.cli import SEED, load_tsv
 from .lotmtl.config import Config
 from .lotmtl.decide import audit, decide
@@ -34,7 +35,7 @@ from .lotmtl.glossary import CONTEXTUAL, consistency_problems
 from .lotmtl.llm import BackendSetupError, ClaudeCodeBackend, ModelError, UsageLimitError
 from .lotmtl.mend import MEND_VERSION, mend
 from .lotmtl.runner import DEFAULT_LIMIT_WAIT, run_direct
-from .lotmtl.stages import label, make_stage, recheck_warnings, recount_terms
+from .lotmtl.stages import clean_store, label, make_stage, recheck_warnings, recount_terms
 from .lotmtl.store import TERM_ACTIVE, Store, Term
 from .lotmtl.validate import CHECK_VERSION
 
@@ -183,8 +184,8 @@ class Run:
 
     def upgrade(self, project: dict) -> None:
         """Bring the store up to date with this version of the translator: the repair of a
-        damaged source text, and the starting glossary. Each runs once per version, on a new
-        project and on one begun before it. A term the reader set is never touched."""
+        damaged source text, the cleaning out of its adverts, and the starting glossary. Each runs
+        once per version, on a new project and on one begun before it. A term the reader set is never touched."""
         if self.store.meta("mended") != MEND_VERSION:
             chapters = self.store.chapters(kinds=("chapter", "extra", "note"))
             fixed = mend(chapters)
@@ -193,6 +194,12 @@ class Run:
                 self.log(f"the source file is damaged: marked {fixed.lost} lost characters and partly "
                          f"recovered {len(fixed.garbled)} garbled paragraphs")
             self.store.set_meta("mended", MEND_VERSION)
+        if self.store.meta("cleaned") != CLEAN_VERSION:
+            debris = clean_store(self.cfg(project), self.store)
+            if debris:
+                self.log(f"took website adverts and other debris out of the source: {len(debris.dropped)} "
+                         f"paragraphs removed, {len(debris.trimmed)} trimmed")
+            self.store.set_meta("cleaned", CLEAN_VERSION)
         if LOTM in project["title"]:
             sig = hashlib.sha256(Path(SEED).read_bytes()).hexdigest()
             if self.store.meta("seeded") != sig:

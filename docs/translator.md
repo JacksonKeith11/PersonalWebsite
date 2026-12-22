@@ -61,13 +61,15 @@ are done.
 
 - **A new version brings old projects up to date itself.** `Run.upgrade` runs once per version of
   each thing (marks in the store's `meta` table): it repairs the stored source text
-  (`MEND_VERSION`) and loads the starting glossary again (by the file's hash), skipping any term
+  (`MEND_VERSION`), takes the website adverts out of it (`CLEAN_VERSION`) and loads the starting glossary again (by the file's hash), skipping any term
   the reader set. So a correction for everyone's *Lord of the Mysteries* goes in
   `lotmtl/seeds/lotm-seed.tsv`. A new `TRANSLATE_VERSION` or a changed term does the rest: the
   chapters become stale and are redone, ten per chunk alongside new ones, in book order.
 - **Each chapter is polished, then checked for meaning** (`polish` and `review` in `project.json`, both
   on unless the page turns them off; `projects._defaults` turns them on for translations begun before
-  the polish existed). Together they add two or three requests a chapter. They aren't in the translate
+  the polish existed). The polish takes about 25 paragraphs at a time (`TranslateStage.SECTION`):
+  given a whole chapter it changed 18 and 15 paragraphs of chapters 13 and 16, in sections 44 and 67.
+  Together they add about four to seven requests a chapter. They aren't in the translate
   key: switching one redoes nothing, and applies to chapters translated from then on. If the check
   can't run, the polish is dropped, since nobody has compared it with the Chinese.
 - **Recaps carry notes on people** (how they speak, what they call others, what they learned), and
@@ -81,6 +83,16 @@ are done.
   2,600, now marked □, which the prompts explain. In 63 paragraphs a byte was lost too, and the
   rest of the line was read half a character out of step; putting it back recovers most of it.
   A clean EPUB would still be better, but it means starting a new translation.
+- **The EPUB is also full of adverts.** About 1,000 paragraphs in 400 chapters: "remember this site's
+  address", a site's name inside a sentence, `&1t;/p>`, vote requests with the "PS" half eaten.
+  `lotmtl/clean.py` removes them by rule. A story line must never go, so when adding a rule, run it
+  over the whole book and read everything it takes out: the first draft dropped lines of "……" and
+  "%#@&&*". Cleaning shifts paragraph numbers, so `stages.clean_store` drops the same paragraphs from
+  the saved translations; a chapter with only whole paragraphs removed isn't translated again, one
+  with a paragraph trimmed is.
+- **Lines that come back** (`lotmtl/echoes.py`): 87 sentences of 14 characters or more recur in later
+  chapters, prayers and quoted letters mostly. The translator gets the earlier English, and the polish
+  isn't allowed to reword it. Shorter repeats are stock gestures, better varied.
 - **Contextual terms.** 观众 is the Sequence Spectator, but also a cinema's audience. Insisting on a
   rendering there made the repair write "a Spectator in a cinema". A term in category `contextual`
   is shown to the translator as the name or title only, and isn't checked. Mark sparingly: only when

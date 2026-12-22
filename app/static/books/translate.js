@@ -109,7 +109,7 @@
     });
     const settings = el("details", {}, el("summary", { textContent: "Settings" }), form,
       el("p", { className: "hint", textContent: "Changing the model also redoes the chapters already translated. Lighter models use less of the plan." }),
-      el("p", { className: "hint", textContent: "Polishing edits each new chapter to read like a novel. Checking the meaning then compares it with the Chinese and redoes any sentence that says something else, so leave it on if you polish. Together they add two or three requests per chapter. Changes here apply to chapters translated from now on." }), del);
+      el("p", { className: "hint", textContent: "Polishing edits each new chapter to read like a novel. Checking the meaning then compares it with the Chinese and redoes any sentence that says something else, so leave it on if you polish. Together they add about four to seven requests per chapter. Changes here apply to chapters translated from now on." }), del);
 
     // Glossary
     r.gloss = el("div", { className: "gloss" });

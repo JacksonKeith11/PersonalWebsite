@@ -6,7 +6,8 @@ Personal site served from a MacBook: FastAPI in Docker (OrbStack), exposed throu
 
 Pushing to `main` deploys. A job on the Mac polls GitHub every 2 minutes, fast-forwards, runs
 `docker compose up -d --build web tts`, and rolls back if `http://localhost:8080/healthz` fails.
-So commit and push straight to `main`; no branches or pull requests. Check a change works before
+So commit and push straight to `main`; no branches or pull requests. The owner has said to do this by
+default, without asking each time, here and in the Webnovel-translator repo. Check a change works before
 pushing, since every push goes live.
 
 Changes that need someone at the Mac (say so in the commit message and to the user):

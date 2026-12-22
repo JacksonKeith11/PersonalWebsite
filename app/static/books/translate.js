@@ -335,10 +335,10 @@
     e.preventDefault();
     const target = $("#new-target").value;
     try {
-      const p = await call("/projects", "POST", { book_id: $("#new-book").value });
-      if ($("#new-model").value !== p.model || target) {
-        await call(`/projects/${p.id}`, "POST", { model: $("#new-model").value, target: target ? Number(target) : null });
-      }
+      await call("/projects", "POST", {
+        book_id: $("#new-book").value, model: $("#new-model").value, target: target ? Number(target) : null,
+        polish: $("#new-polish").checked, review: $("#new-review").checked,
+      });
       $("#new-target").value = "";
       notice("Started. The first chapters take a few minutes; the English book then appears in your library.");
       refresh();

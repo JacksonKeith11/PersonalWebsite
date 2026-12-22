@@ -82,13 +82,13 @@ def save(project: dict) -> None:
     write_json(ROOT / project["id"] / "project.json", project)
 
 
-def create(owner: str, book_id: str, title: str) -> dict:
+def create(owner: str, book_id: str, title: str, **settings) -> dict:
     pid = secrets.token_hex(5)
     (ROOT / pid / "edits").mkdir(parents=True)
     project = {
         "id": pid, "owner": owner, "book_id": book_id, "title": title, "created": time.time(),
         "paused": False, "deleted": False, "target": None, "model": next(iter(MODELS)), "retry": 0,
-        "polish": True, "review": True,
+        "polish": True, "review": True, **settings,
     }
     save(project)
     return project

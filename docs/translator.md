@@ -73,7 +73,7 @@ are done.
   `lotmtl/seeds/lotm-seed.tsv`. A new `TRANSLATE_VERSION` or a changed term does the rest: the
   chapters become stale and are redone, ten per chunk alongside new ones, in book order.
 - **Each chapter is polished, then checked for meaning** (`polish` and `review` in `project.json`, both
-  on unless the page turns them off; `projects._defaults` turns them on for translations begun before
+  on unless the New translation form or Settings turns them off; `projects._defaults` turns them on for translations begun before
   the polish existed). The polish takes about 25 paragraphs at a time (`TranslateStage.SECTION`):
   given a whole chapter it changed 18 and 15 paragraphs of chapters 13 and 16, in sections 44 and 67.
   Together they add about four to seven requests a chapter. They aren't in the translate

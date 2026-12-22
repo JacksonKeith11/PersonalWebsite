@@ -44,8 +44,13 @@ def render(user: str) -> str:
         <label>Model <select id="new-model"></select></label>
         <label>Stop after chapter <input id="new-target" type="number" min="1" inputmode="numeric"
           placeholder="whole book"></label>
+        <label class="check"><input id="new-polish" type="checkbox" checked> Polish the English</label>
+        <label class="check"><input id="new-review" type="checkbox" checked> Check each chapter's meaning</label>
         <button class="btn primary" type="submit">Start</button>
       </form>
+      <p class="hint">Polishing edits each chapter to read like a novel. Checking the meaning then compares it with
+        the Chinese and fixes what's wrong, so leave it on if you polish. Together they add about four to seven
+        requests per chapter, and you can change them later under Settings.</p>
       <p class="hint">Each chapter uses part of the plan's usage. When a usage limit is reached the translator
         waits for it to reset and carries on by itself.</p>
     </section>

@@ -104,24 +104,8 @@ def state(user: str = Depends(require)):
     })
 
 
-@router.post("/api/projects")
-async def create(request: Request, user: str = Depends(require)):
-    body = await request.json()
-    book = books.load_book(str(body.get("book_id", "")))
-    if not book or book.get("owner") != user:
-        raise HTTPException(404, "No such book")
-    if any(p["book_id"] == book["id"] for p in projects.all_projects(user)):
-        raise HTTPException(409, "That book is already being translated")
-    project = projects.create(user, book["id"], book["title"])
-    return _json(_view(project), 201)
-
-
-@router.post("/api/projects/{pid}")
-async def change(pid: str, request: Request, user: str = Depends(require)):
-    project = _own(pid, user)
-    body = await request.json()
-    if "paused" in body:
-        project["paused"] = bool(body["paused"])
+def _settings(project: dict, body: dict) -> None:
+    """Put the settings in a request into a project (not saved here)."""
     if "target" in body:
         target = body["target"]
         if target in (None, "", 0):
@@ -138,6 +122,29 @@ async def change(pid: str, request: Request, user: str = Depends(require)):
     for switch in ("polish", "review"):
         if switch in body:
             project[switch] = bool(body[switch])
+
+
+@router.post("/api/projects")
+async def create(request: Request, user: str = Depends(require)):
+    body = await request.json()
+    book = books.load_book(str(body.get("book_id", "")))
+    if not book or book.get("owner") != user:
+        raise HTTPException(404, "No such book")
+    if any(p["book_id"] == book["id"] for p in projects.all_projects(user)):
+        raise HTTPException(409, "That book is already being translated")
+    chosen: dict = {}
+    _settings(chosen, body)   # refused before anything starts
+    project = projects.create(user, book["id"], book["title"], **chosen)
+    return _json(_view(project), 201)
+
+
+@router.post("/api/projects/{pid}")
+async def change(pid: str, request: Request, user: str = Depends(require)):
+    project = _own(pid, user)
+    body = await request.json()
+    if "paused" in body:
+        project["paused"] = bool(body["paused"])
+    _settings(project, body)
     if body.get("retry"):
         project["retry"] = project.get("retry", 0) + 1
     projects.save(project)

@@ -188,6 +188,13 @@ try:
           "lists the reader's books, and says the worker is down")
 
     # Start
+    r = client.post("/books/translate/api/projects", json={"book_id": source_id, "model": "gpt"})
+    check(r.status_code == 400 and not projects.all_projects(), "an unknown model starts nothing")
+    r = client.post("/books/translate/api/projects", json={
+        "book_id": source_id, "model": "claude-opus-5-6", "target": 3, "polish": False, "review": False}).json()
+    check((r["model"], r["target"], r["polish"], r["review"]) == ("claude-opus-5-6", 3, False, False),
+          "a translation starts with the settings chosen, the polish and meaning check among them")
+    shutil.rmtree(projects.ROOT / r["id"])
     r = client.post("/books/translate/api/projects", json={"book_id": source_id})
     check(r.status_code == 201, "starts a translation")
     pid = r.json()["id"]

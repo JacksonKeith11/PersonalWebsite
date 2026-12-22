@@ -48,6 +48,7 @@
 
   function stateLine(p) {
     const s = p.status;
+    if (s.stage === "taste" && s.state === "working") return s.detail;
     if (p.paused) return s.state === "working" ? "Pausing after the current chapter…" : "Paused";
     switch (s.state) {
       case "working": return s.detail || "Working…";
@@ -73,6 +74,7 @@
     r.state = el("p", { className: "state" });
     r.pause = el("button", { className: "btn", type: "button" });
     r.read = el("a", { className: "btn", textContent: "Read" });
+    r.taste = el("a", { className: "btn", textContent: "Taste test", href: `/books/translate/taste/${p.id}` });
     r.retry = el("button", { className: "btn", type: "button", textContent: "Try again" });
     r.failed = el("div", { className: "failed" });
 
@@ -134,7 +136,7 @@
 
     const root = el("section", { className: "card project" },
       r.title, r.bar, r.count, r.state,
-      el("div", { className: "actions" }, r.pause, r.read, r.retry),
+      el("div", { className: "actions" }, r.pause, r.read, r.taste, r.retry),
       r.failed, settings, glossary, r.warnings, activity);
     $("#projects").append(root);
     cards.set(p.id, { root, r, entries: [] });
@@ -155,6 +157,7 @@
     r.pause.textContent = p.paused ? "Resume" : "Pause";
     r.read.hidden = !p.english;
     if (p.english) r.read.href = `/books/read/${p.english.id}`;
+    r.taste.hidden = !done;
     const failed = s.failed || [];
     r.retry.hidden = !(failed.length || s.state === "error" || s.state === "waiting");
     r.retry.textContent = s.state === "waiting" ? "Try now" : "Try again";

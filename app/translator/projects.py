@@ -7,6 +7,10 @@ Each project is a folder under data/translator/<id>/:
   status.json    what the worker is doing. Only the worker writes it.
   glossary.json  the glossary as the worker last saw it, for the page to show.
   warnings.json  what the checks still flagged in each translated chapter, for the page.
+  taste.json     the taste test's pairs of passages, with which version is which. Only the worker
+                 writes it; the web side must not show what is which before a pick.
+  picks.json     the reader's picks: {"picks": {pair id: {"pick", "why"}}, "retired": [pair ids no
+                 longer shown or counted]}. Only the web side writes it.
   edits/         glossary changes from the page, one JSON file each, waiting for the worker.
   lotm.sqlite    the translator's own store (chapters, glossary, outputs). Only the worker
                  opens it, so the two containers never share a SQLite file.
@@ -34,6 +38,8 @@ MODELS = {
     "claude-sonnet-5-5": "Sonnet 5.5",
     "claude-haiku-5-5": "Haiku 5.5",
 }
+COMPARED = ("claude-opus-5-5", "claude-opus-5-6")   # the two models the taste test compares
+TASTE_ROUND = 10   # pairs made each time the reader asks (project.json counts the asks in "taste")
 CHUNK = 10  # chapters taken through every stage before the library copy is updated
 
 
@@ -110,6 +116,26 @@ def glossary(pid: str) -> list[dict]:
 
 def warnings(pid: str) -> list[dict]:
     return read_json(ROOT / pid / "warnings.json", [])
+
+
+def taste(pid: str) -> dict:
+    """"done" is the last ask the worker finished with, "error" why it stopped short."""
+    return {"done": 0, "pairs": [], "error": "", **read_json(ROOT / pid / "taste.json", {})}
+
+
+def taste_wanted(project: dict) -> bool:
+    return project.get("taste", 0) > taste(project["id"])["done"]
+
+
+def picks(pid: str) -> dict:
+    return {"picks": {}, "retired": [], **read_json(ROOT / pid / "picks.json", {})}
+
+
+def judged(pid: str) -> tuple[list[dict], dict[str, dict]]:
+    """The taste test's live pairs and the picks made among them."""
+    made = picks(pid)
+    pairs = [p for p in taste(pid)["pairs"] if p["id"] not in made["retired"]]
+    return pairs, made["picks"]
 
 
 def add_edit(pid: str, edit: dict) -> None:

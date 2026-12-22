@@ -1,6 +1,6 @@
 # Translator: Chinese web novels into English, from the library
 
-Read this before changing `app/translator/`, `app/static/books/translate.*`, `Dockerfile.translator`,
+Read this before changing `app/translator/`, `app/static/books/translate.*`, `app/static/books/taste.js`, `Dockerfile.translator`,
 `tools/translator-check.py` or `tools/sync-translator.sh`.
 
 ## What it does
@@ -32,8 +32,14 @@ are done.
   glossary (search, change a rendering, mark "not a term" or "also an ordinary word", add a term,
   and "Worth a look": terms sharing one English word), each translated chapter's warnings (from
   `warnings.json`, loaded when opened), skipped chapters with the reason, and the worker's recent log.
+- **The taste test** (`/books/translate/taste/<id>`, `taste.js`, linked from each project) shows ten
+  passages in two unlabelled versions, and the reader picks. Half compare Opus 5.5 with 5.6
+  (`projects.COMPARED`), half two directions given to the book's own model, closer to the Chinese or
+  more natural English (`lotmtl/taste.py`). The picks and reasons go into the translate and polish
+  prompts of later chapters (`taste.guidance`: the overall lean once it's clear, and three examples).
 - **Files:** `projects.py`'s docstring is the map of `data/translator/<id>/`. The web side writes only
-  `project.json` and `edits/`; the worker writes `status.json`, `glossary.json` and the SQLite store,
+  `project.json`, `picks.json` and `edits/`; the worker writes `status.json`, `glossary.json`,
+  `warnings.json`, `taste.json` and the SQLite store,
   and `data/translator/worker.json` (a heartbeat every 30 s; the page says the service is down after
   two minutes without one).
 
@@ -72,6 +78,16 @@ are done.
   Together they add about four to seven requests a chapter. They aren't in the translate
   key: switching one redoes nothing, and applies to chapters translated from then on. If the check
   can't run, the polish is dropped, since nobody has compared it with the Chinese.
+- **The taste test stays blind and spoils nothing.** The API leaves out which version is which until
+  every pair is judged, and picks are final after that. Passages come from chapters before the
+  reader's place in the English book (or the first ten), and a chapter is only shown examples from
+  chapters before it. A lead counts only if guessing would rarely give it (5 of 5, 8 of 10). The
+  picks aren't in the translate key, so they never redo a chapter, and a model win changes no
+  setting: that would redo the whole book, so it's the reader's call.
+- **A taste test comes first.** Asking for one stops a translation after the chapter in flight, and
+  works while it's paused (`should_stop`, `Run.taste`). One pair a step, its two versions at once.
+  A passage gets its whole chapter as context, so a round costs about 300,000 tokens in and 20,000
+  out, as much of the plan as three or four chapters. The versions aren't checked for meaning.
 - **Recaps carry notes on people** (how they speak, what they call others, what they learned), and
   `lotmtl/cast.py` turns those of the chapters before one into its character sheet. No request of its
   own; it only looks back, so it can't give away what's to come.
@@ -160,5 +176,5 @@ scratch library, a scripted model in place of Claude, the real routes and worker
 gates, starting, the whole pipeline into the library, a glossary edit redoing exactly the chapters
 that use the term in the same library book, a damaged source file, bringing an older project up to
 date, contextual terms, omissions, the meaning check, pausing, a stop chapter, a usage limit, a chapter
-skipped after two failures and Try again, deleting, and the page being off without a password.
+skipped after two failures and Try again, the taste test, deleting, and the page being off without a password.
 The real image: `docker build -f Dockerfile.translator .` then `docker run --rm <image> claude --version`.

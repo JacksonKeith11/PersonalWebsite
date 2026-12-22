@@ -17,6 +17,7 @@ from ..books import store as books
 from ..books.routes import current_user
 from ..serials import page as serials_page
 from . import page, projects
+from .lotmtl import taste
 from .lotmtl.textutil import has_cjk
 
 router = APIRouter(prefix="/books/translate", include_in_schema=False)
@@ -38,9 +39,8 @@ def _json(data, status: int = 200) -> JSONResponse:
     return JSONResponse(data, status_code=status, headers=auth.PRIVATE_HEADERS)
 
 
-@router.get("")
-def translate_page(request: Request):
-    path = "/books/translate"
+def _page(request: Request, path: str, body) -> HTMLResponse:
+    """A page behind both gates; body(user) is its HTML."""
     if not current_user(request):
         return HTMLResponse(book_pages.login(path), status_code=401, headers=auth.PRIVATE_HEADERS)
     if not auth.PASSWORD:
@@ -48,7 +48,19 @@ def translate_page(request: Request):
     if not auth.authorized(request):
         return HTMLResponse(serials_page.render_login(next_path=path), status_code=401,
                             headers=auth.PRIVATE_HEADERS)
-    return HTMLResponse(page.render(current_user(request)), headers=auth.PRIVATE_HEADERS)
+    return HTMLResponse(body(current_user(request)), headers=auth.PRIVATE_HEADERS)
+
+
+@router.get("")
+def translate_page(request: Request):
+    return _page(request, "/books/translate", page.render)
+
+
+@router.get("/taste/{pid}")
+def taste_page(pid: str, request: Request):
+    # An unknown translation gets the page too; its script shows the API's answer.
+    path = f"/books/translate/taste/{pid}" if projects.ID_RE.match(pid) else "/books/translate"
+    return _page(request, path, lambda user: page.taste_test(user, pid))
 
 
 def _own(pid: str, user: str) -> dict:
@@ -144,6 +156,73 @@ def delete(pid: str, user: str = Depends(require)):
 def warnings(pid: str, user: str = Depends(require)):
     _own(pid, user)
     return _json(projects.warnings(pid))
+
+
+def _version(name: str) -> str:
+    return projects.MODELS.get(name) or {"closer": "Closer to the Chinese", "freer": "More natural English"}.get(name, name)
+
+
+def _taste(project: dict) -> dict:
+    """The taste test as the page may see it: which version is which only once every pair is judged."""
+    pid = project["id"]
+    pairs, picks = projects.judged(pid)
+    status, wanted, asked = projects.status(pid), projects.taste_wanted(project), project.get("taste", 0)
+    to_come = projects.TASTE_ROUND - sum(p["round"] == asked for p in projects.taste(pid)["pairs"]) if wanted else 0
+    view = {
+        "title": project["title"], "round": projects.TASTE_ROUND, "making": wanted, "expected": len(pairs) + to_come,
+        "error": projects.taste(pid)["error"] if asked and not wanted else "",
+        "stuck": {k: status.get(k) for k in ("state", "error", "waiting_until")}
+        if wanted and status.get("state") in ("waiting", "error") else None,
+        "pairs": [{k: p[k] for k in ("id", "label", "a", "b")} | {"pick": picks.get(p["id"])} for p in pairs],
+        "results": None,
+    }
+    if pairs and not wanted and all(p["id"] in picks for p in pairs):
+        results = []
+        for kind in ("model", "style"):
+            count = taste.tally(pairs, picks, kind)
+            won = taste.winner(count)
+            results.append({"kind": kind, "same": count.pop("same"), "winner": won and _version(won),
+                            "counts": {_version(k): n for k, n in sorted(count.items())}})
+        view["results"] = results
+        view["model"] = _version(project["model"])
+        for shown, p in zip(view["pairs"], pairs):
+            shown.update(a_is=_version(p["a_is"]), b_is=_version(p["b_is"]))
+    return view
+
+
+@router.get("/api/projects/{pid}/taste")
+def taste_state(pid: str, user: str = Depends(require)):
+    return _json(_taste(_own(pid, user)))
+
+
+@router.post("/api/projects/{pid}/taste")
+async def taste_change(pid: str, request: Request, user: str = Depends(require)):
+    """One of: {"id", "pick": a | b | same, "why"}, {"undo": id}, {"more": true}, {"forget": true}."""
+    project = _own(pid, user)
+    body = await request.json()
+    view, made = _taste(project), projects.picks(pid)
+    if body.get("more"):
+        if view["making"] or (view["pairs"] and not view["results"]):
+            raise HTTPException(409, "Finish the passages you have first")
+        project["taste"] = projects.taste(pid)["done"] + 1
+        projects.save(project)
+        return _json(_taste(project))
+    if body.get("forget"):
+        made["retired"] += [p["id"] for p in view["pairs"] if p["pick"]]
+        made["picks"] = {}
+    elif "undo" in body:
+        if view["results"]:
+            raise HTTPException(409, "You've seen which was which, so these picks are final")
+        made["picks"].pop(str(body["undo"]), None)
+    else:
+        if body.get("id") not in {p["id"] for p in view["pairs"]} or body.get("pick") not in ("a", "b", "same"):
+            raise HTTPException(400, "No such passage")
+        if view["results"]:
+            raise HTTPException(409, "You've seen which was which, so these picks are final")
+        why = " ".join(str(body.get("why") or "").split())[:200]
+        made["picks"][body["id"]] = {"pick": body["pick"], "why": why}
+    projects.write_json(projects.ROOT / pid / "picks.json", made)
+    return _json(_taste(project))
 
 
 @router.get("/api/projects/{pid}/glossary")

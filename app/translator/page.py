@@ -3,8 +3,8 @@ from html import escape
 from ..books.pages import ASSET_VERSION, FONTS, HEAD, NAV, STYLE
 
 
-def _page(title: str, body: str, script: bool = False) -> str:
-    js = f'<script src="/static/books/translate.js?v={ASSET_VERSION}"></script>' if script else ""
+def _page(title: str, body: str, script: str = "") -> str:
+    js = f'<script src="/static/books/{script}?v={ASSET_VERSION}"></script>' if script else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -34,8 +34,7 @@ def render(user: str) -> str:
     <p class="intro">Chinese web novels into English, a few chapters at a time, on the site owner's Claude plan.
       The English book appears in your library and grows as chapters are done. It is tuned for
       Lord of the Mysteries.</p>
-    <p id="worker-down" class="notice err" hidden>The translator service isn't running on the server, so nothing
-      will move until it is started.</p>
+    <p id="worker-down" class="notice err" hidden>The translator service isn't running on the server, so nothing will move until it is started.</p>
     <p id="notice" class="notice" hidden></p>
     <div id="projects"></div>
     <section id="new" class="card new" hidden>
@@ -51,7 +50,16 @@ def render(user: str) -> str:
         waits for it to reset and carries on by itself.</p>
     </section>
     <p id="no-books" class="empty" hidden>Add the Chinese EPUB to your library first, then come back here.</p>""",
-                 script=True)
+                 script="translate.js")
+
+
+def taste_test(user: str, pid: str) -> str:
+    return _page("Taste test", f"""<div class="lib-head">
+      <h1 class="page-title">Taste test</h1>
+      <span class="who">{escape(user)} · <a href="/books/translate">Translate</a></span>
+    </div>
+    <p id="notice" class="notice" hidden></p>
+    <div id="taste" data-project="{escape(pid)}"></div>""", script="taste.js")
 
 
 def unavailable() -> str:

@@ -72,6 +72,27 @@
 .translate .log li { padding: 3px 0; overflow-wrap: anywhere; }
 .translate .log time { color: var(--muted); }
 
+/* The taste test */
+.paper.translate:has(#taste) { max-width: 960px; }
+.translate #taste > .hint { margin-top: 14px; }
+.translate .where { margin: 14px 0 0; color: var(--muted); }
+.translate .where .count { font-size: inherit; }
+.translate .versions { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 12px 0 16px; }
+.translate .version { margin: 0; padding: 14px 18px; border: 1px solid var(--rule); border-radius: 8px; background: #fff; }
+.translate .version h2 { margin: 0 0 8px; padding: 0; border: 0; font-size: 1rem; text-transform: none; letter-spacing: normal; }
+.translate .version p { margin: 0 0 0.8em; font: 1.05rem/1.6 Georgia, "Times New Roman", serif; overflow-wrap: anywhere; }
+.translate .version p:last-child { margin-bottom: 0; }
+.translate #taste > input { width: 100%; }
+.translate .choose { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; padding: 12px 0; background: var(--paper); }
+.translate .choose .btn { padding: 12px 6px; }
+.translate .link { padding: 8px 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.translate .link:hover { text-decoration: underline; }
+.translate .picked { margin-top: 8px; padding-top: 8px; }
+.translate .picked summary { font-weight: 400; color: var(--fg); }
+
+@media (max-width: 860px) {
+  .translate .versions { grid-template-columns: 1fr; }
+}
 @media (max-width: 640px) {
   .paper.translate { margin: 0; padding: 28px 16px 40px; border-radius: 0; min-height: 100vh; }
   .translate .card { padding: 14px; }

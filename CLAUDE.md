@@ -71,7 +71,7 @@ up front. Read the matching one before you change something in that area:
 | `app/main.py`, `app/auth.py`, `app/rooms.py`, `games/shared/` (`net.js`, `lobby.js`, `lobby.css`), public pages, `style.css`, the nav bar, Dockerfiles, compose, deploy, `tools/check-all.sh`, `tools/bump-version.py` | `docs/site.md` |
 | `app/serials/` | `docs/serials.md` |
 | `app/books/`, `app/static/books/` | `docs/books.md` |
-| `app/translator/`, `app/static/books/translate.*`, `Dockerfile.translator`, `tools/translator-check.py`, `tools/sync-translator.sh` | `docs/translator.md` |
+| `app/translator/`, `app/static/books/translate.*`, `app/static/books/taste.js`, `Dockerfile.translator`, `tools/translator-check.py`, `tools/sync-translator.sh` | `docs/translator.md` |
 | `app/static/games/threefold/`, `tools/threefold-autoplay.js`, `tools/threefold-art/` | `docs/game.md` |
 | `app/static/games/song-guesser/`, `tools/song-guesser-check.js`, `tools/song-guesser-midi/` | `docs/song-guesser.md` |
 | `app/arena/`, `app/static/games/arena/`, `tools/arena-*` | `docs/arena.md` |

@@ -32,7 +32,7 @@ from app.books import routes as books_routes  # noqa: E402
 from app.books import store as books  # noqa: E402
 from app.translator import projects, worker  # noqa: E402
 from app.translator import routes as translator_routes  # noqa: E402
-from app.translator.lotmtl import prompts  # noqa: E402
+from app.translator.lotmtl import prompts, taste  # noqa: E402
 from app.translator.lotmtl.llm import FakeBackend, UsageLimitError  # noqa: E402
 
 failures = 0
@@ -84,7 +84,8 @@ def make_epub() -> bytes:
 # ------------------------------------------------------------------ a scripted model
 
 WORDS = {"艾伦": "Allen", "格雷": "Gray", "灰港": "Ashport", "守灯会": "Lamplighters"}
-calls = {"n": 0, "translate": 0, "review": 0, "polish": 0, "contextual": set(), "limit_at": None, "broken": set(), "stray": set()}
+calls = {"n": 0, "translate": 0, "review": 0, "polish": 0, "contextual": set(), "limit_at": None, "broken": set(), "stray": set(),
+         "taste": [], "style": []}
 
 
 def handler(req):
@@ -93,6 +94,13 @@ def handler(req):
     if calls["limit_at"] is not None and calls["n"] >= calls["limit_at"]:
         calls["limit_at"] = None
         raise UsageLimitError("usage limit reached", 1.0)
+    if (only := re.search(r"Translate only paragraphs \[(\d+)\] to \[(\d+)\]", req.user)):
+        calls["taste"].append(req.model)
+        names = ", ".join(re.findall(r"^\S+ = ([^—\n]+?)(?:  —.*)?$", req.user, re.M))   # so no repair is needed
+        voice = next((k for k, how in taste.STYLES.items() if how in req.user), req.model)
+        return "\n".join(f"[{n}] Paragraph {n} by {voice}, with {names}" for n in range(int(only[1]), int(only[2]) + 1))
+    if req.system == prompts.TRANSLATE_SYSTEM and "THE READER'S TASTE" in req.user:
+        calls["style"].append(req.user)
     if req.system == prompts.CONTEXTUAL_SYSTEM:
         return json.dumps({"contextual": sorted(calls["contextual"])})
     if req.system == prompts.POLISH_SYSTEM:
@@ -313,6 +321,54 @@ try:
     r = client.post(f"/books/translate/api/projects/{pid}", json={"polish": False, "review": False}).json()
     cfg = run.cfg(projects.load(pid))
     check(not (r["polish"] or r["review"] or cfg.polish or cfg.review), "the page can switch both off, and they stay off")
+
+    # The taste test: blind pairs, made while the translation is paused, from chapters already read
+    api = f"/books/translate/api/projects/{pid}/taste"
+    r = client.get(f"/books/translate/taste/{pid}")
+    check(r.status_code == 200 and pid in r.text and r.headers["cache-control"] == "no-store" and "noindex" in r.text
+          and TestClient(app, base_url="https://testserver").get(f"/books/translate/taste/{pid}").status_code == 401
+          and other.get(api).status_code == 404 and other.post(api, json={"more": True}).status_code == 404,
+          "the taste test's page and API are behind the same gates")
+    taste.PARAS, taste.CHARS, projects.TASTE_ROUND = (1, 3), (5, 100), 2
+    fourth = next(i for i, c in enumerate(books.load_book(english_id)["chapters"]) if c["title"].startswith("Chapter 4"))
+    books.write_json(books.BOOKS_DIR / english_id / "progress.json", {"chapter": fourth})
+    client.post(f"/books/translate/api/projects/{pid}", json={"paused": True})
+    client.post(api, json={"more": True})
+    check(client.get(api).json()["making"] and client.post(api, json={"more": True}).status_code == 409 and run.should_stop(),
+          "asking for passages interrupts the translation, and asking twice doesn't count twice")
+    calls["limit_at"], before = calls["n"] + 1, calls["translate"]
+    try:
+        w.once()
+        check(False, "a usage limit stops the passages")
+    except worker.Limit:
+        check(not client.get(api).json()["pairs"], "a usage limit stops the passages")
+    check(drain(w) and projects.status(pid)["state"] == "paused", "they are made while it's paused, and it stays paused")
+    view = client.get(api)
+    d = view.json()
+    pairs = projects.taste(pid)["pairs"]
+    check([p["kind"] for p in pairs] == ["model", "style"] and len(d["pairs"]) == 2 and not d["making"] and
+          set(calls["taste"]) == {"claude-opus-5-5", "claude-opus-5-6"}, "one pair compares the models, one the styles")
+    check({run.store.chapter(p["seq"]).gnum for p in pairs} <= {1, 2, 3}, "from chapters before the reader's place")
+    check("_is" not in view.text and "kind" not in view.text and "results" in d and d["results"] is None,
+          "the page isn't told which version is which")
+    check(client.post(api, json={"id": "9-9", "pick": "a"}).status_code == 400 and
+          client.post(api, json={"id": pairs[0]["id"], "pick": "c"}).status_code == 400, "a pick must be a real one")
+    client.post(api, json={"id": pairs[0]["id"], "pick": "b"})
+    d = client.post(api, json={"undo": pairs[0]["id"]}).json()
+    check(not any(p["pick"] for p in d["pairs"]), "a pick can be undone")
+    client.post(api, json={"id": pairs[0]["id"], "pick": "a", "why": "  less\n stiff " + "x" * 300})
+    d = client.post(api, json={"id": pairs[1]["id"], "pick": "same"}).json()
+    check([r["winner"] for r in d["results"]] == [None, None] and sum(d["results"][0]["counts"].values()) == 1
+          and d["results"][1]["same"] == 1 and d["pairs"][0]["a_is"].startswith("Opus"), "then the page shows what was picked")
+    check(client.post(api, json={"undo": pairs[0]["id"]}).status_code == 409, "and the picks are final")
+    client.post(f"/books/translate/api/projects/{pid}", json={"paused": False})
+    before, calls["style"] = calls["translate"], []
+    client.post(f"/books/translate/api/projects/{pid}/glossary", json={"zh": "终章", "en": "Ending"})
+    drain(w)
+    check(calls["translate"] - before == 1 and len(calls["style"]) == 1 and "Because: less stiff" in calls["style"][0]
+          and "Opus" not in calls["style"][0], "the next chapter translated follows the picks; no other is redone")
+    d = client.post(api, json={"forget": True}).json()
+    check(not d["pairs"] and not taste.guidance(*projects.judged(pid), 99), "forgetting the picks starts afresh")
 
     # Pause, and a stop chapter
     client.post(f"/books/translate/api/projects/{pid}", json={"paused": True})

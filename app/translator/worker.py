@@ -16,15 +16,19 @@ import hashlib
 import json
 import logging
 import os
+import random
+import re
 import shutil
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.books import epub
 from app.books import store as books
 
 from . import projects
+from .lotmtl import taste
 from .lotmtl.clean import CLEAN_VERSION
 from .lotmtl.cli import SEED, load_tsv
 from .lotmtl.config import Config
@@ -52,6 +56,7 @@ MAX_ATTEMPTS = 2     # a chapter that fails this often at a stage is skipped unt
 LOOKAHEAD = 30
 EFFORT = {"extract": "low", "decide": "high", "summarize": "low", "translate": "medium"}
 LOTM = "诡秘之主"
+TASTE_TRIES = 3      # passages in a row that can fail before a round of the taste test ends early
 
 
 class Stop(Exception):
@@ -99,7 +104,7 @@ class Run:
 
     def should_stop(self) -> bool:
         p = self.project()
-        return not p or p.get("paused")
+        return not p or p.get("paused") or projects.taste_wanted(p)   # the reader is waiting for those
 
     def cfg(self, project: dict) -> Config:
         title, author = english_title(project)
@@ -249,6 +254,9 @@ class Run:
             return False
         mtime = (self.dir / "project.json").stat().st_mtime_ns
         self.apply_edits()
+        if projects.taste_wanted(project):
+            self.taste(project, backend)
+            return True
         if self.quiet == mtime:
             return False   # finished, and nothing has changed since
         if project.get("paused"):
@@ -289,6 +297,7 @@ class Run:
         sm = make_stage("summarize", cfg, self.store)
         self.run(sm, sm.pending(scope), backend, f"Summarizing ({span})")
         tr = make_stage("translate", cfg, self.store)   # sees the newly decided terms
+        tr.style = lambda ch: taste.guidance(*projects.judged(self.id), ch.seq)
         self.run(tr, tr.pending(work), backend, f"Translating {span}")
         self.write_warnings(chapters)
         self.publish(project, cfg, force=False)
@@ -318,6 +327,83 @@ class Run:
             self.write_glossary()
         if decided:
             self.log(f"{decided} new glossary entr{'y' if decided == 1 else 'ies'}")
+
+    # -------------------------------------------------------------- taste test
+
+    def taste(self, project: dict, backend) -> None:
+        """Make the next pair of passages for the reader to choose between, or end the round. Works
+        while the project is paused: the reader asked for it."""
+        data, asked = projects.taste(self.id), project["taste"]
+
+        def save(**kw) -> None:
+            projects.write_json(self.dir / "taste.json", {**data, **kw})
+
+        def end(error: str = "") -> None:
+            save(done=asked, error=error, failed=0)
+            self.log("taste test: " + (error or "the passages are ready"))
+
+        have = sum(p["round"] == asked for p in data["pairs"])
+        if have >= projects.TASTE_ROUND:
+            return end()
+        if not self.ingest(project):
+            return end("The source book couldn't be read.")
+        chapters = self.readable()
+        if not chapters:
+            return end("Translate a chapter or two first, so there are passages to choose from.")
+        found = taste.choose(chapters, data["pairs"], random.Random())
+        if not found:
+            return end("No more passages to choose from. Translate or read a few more chapters first.")
+        ch, first, last = found
+        self.set(state="working", stage="taste", error="", waiting_until=None,
+                 detail=f"Writing passages for the taste test ({have + 1} of {projects.TASTE_ROUND})")
+        cfg = self.cfg(project)
+        kind = "style" if have % 2 else "model"
+        sides = [(m, m, "") for m in projects.COMPARED] if kind == "model" else \
+            [(name, cfg.models["translate"], how) for name, how in taste.STYLES.items()]
+        random.shuffle(sides)
+        work = []
+        for _, model, how in sides:
+            cfg.models["translate"] = model
+            stage = make_stage("translate", cfg, self.store)
+            work.append((stage, stage.prepare(ch, style=how), []))
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                a, b = pool.map(lambda w: w[0].passage(w[1], first, last, backend, w[2]), work)
+            if a == b:
+                raise ModelError("both versions came out the same")
+        except UsageLimitError as e:
+            raise Limit(e.reset_at)
+        except BackendSetupError:
+            raise
+        except ModelError as e:
+            failed = data.get("failed", 0) + 1
+            self.log(f"taste test: a passage from {label(ch)} was dropped: {e}")
+            if failed >= TASTE_TRIES:
+                return end("The passages kept failing, so this round stopped early.")
+            return save(failed=failed)
+        finally:
+            for stage, _, usage in work:
+                for u in usage:
+                    self.store.log_usage("taste", stage.model, u, batch=False)
+        zh = ([ch.title] + ch.paras)[first:last + 1]
+        data["pairs"].append({
+            "id": f"{asked}-{have + 1}", "round": asked, "kind": kind, "seq": ch.seq, "label": label(ch),
+            "first": first, "last": last, "zh": zh, "a": taste.printed(zh, a), "b": taste.printed(zh, b),
+            "a_is": sides[0][0], "b_is": sides[1][0]})
+        save(failed=0)
+
+    def readable(self) -> list:
+        """Translated chapters with their English to take passages from: the ones before the
+        reader's place in the English book, so nothing is given away, or the first ten."""
+        done = self.store.outputs("translate")
+        ready = [(c, json.loads(done[c.seq]["data"])["paras"]) for c in self.store.chapters() if c.seq in done]
+        book_id = self.status.get("book_id")
+        book = (book_id and books.load_book(book_id)) or {"chapters": []}
+        place = books.read_json(books.BOOKS_DIR / str(book_id) / "progress.json", {}).get("chapter", 0)
+        passed = [re.match(r"Chapter (\d+)", c["title"]) for c in book["chapters"][:place + 1]]
+        at = max((int(m[1]) for m in passed if m), default=0)
+        behind = [r for r in ready if r[0].kind == "chapter" and r[0].gnum < at]
+        return behind if len(behind) >= 3 else ready[:10]
 
     def recheck(self) -> None:
         """Recompute saved warnings when the checks or the glossary changed since they were
@@ -412,7 +498,8 @@ class Worker:
     def once(self) -> bool:
         """One step of the oldest project with work. Returns False if there was none."""
         self.clean_up()
-        for project in projects.all_projects():
+        # A taste test first, since someone is waiting for it; then the oldest.
+        for project in sorted(projects.all_projects(), key=lambda p: not projects.taste_wanted(p)):
             pid = project["id"]
             mtime = (projects.ROOT / pid / "project.json").stat().st_mtime_ns
             if self.broken.get(pid) == mtime:
@@ -439,7 +526,7 @@ class Worker:
             for project in projects.all_projects():
                 run = self.run_for(project["id"])
                 run.apply_edits()
-                if project.get("paused"):
+                if project.get("paused") and not projects.taste_wanted(project):
                     run.set(state="paused", waiting_until=None)
                 elif run.status.get("state") != state or run.status.get("waiting_until") != until:
                     run.set(state=state, waiting_until=until, error=error)
